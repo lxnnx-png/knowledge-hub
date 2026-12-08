@@ -138,6 +138,25 @@ docker compose up -d --no-deps web worker
 
 Git holt den neuen Quellcode. Docker baut daraus ein gemeinsames Image für die Weboberfläche und den Import-Worker. Compose startet beide mit dem neuen Image und bindet die vorhandenen Volumes wieder ein. Dokumente, Datenbanken und Einstellungen bleiben dadurch erhalten. Die Weboberfläche kann beim Wechsel kurz ausfallen. Ein regulärer Neustart verwendet das bisherige Image weiter.
 
+### Knowledge Hub aus lokalen Dateien aktualisieren
+
+Wenn du den Code direkt im Ordner der laufenden Compose-Installation bearbeitet hast, führe dort diesen Befehl aus. Er verwendet den vorhandenen Quellcode auf dem Server und braucht kein `git pull`.
+
+```bash
+docker compose build web &&
+docker compose up -d --no-deps --force-recreate web worker
+```
+
+Liegen die geänderten Dateien getrennt von der laufenden Installation, baue das Image aus dem Quellordner und starte es über die vorhandene Compose-Konfiguration. Ersetze bei Bedarf die beiden Pfade. Das Beispiel zeigt die Verzeichnisse dieser Serverinstallation und verwendet ein interaktives SSH-Terminal für `sudo`.
+
+```bash
+sudo docker build -t knowledge-hub:local /home/user/knowledge-hub-audit &&
+sudo docker compose --project-directory /opt/knowledge-hub \
+  up -d --no-deps --force-recreate web worker
+```
+
+Das neue Image enthält die geänderte Weboberfläche und den Import-Worker. Compose verwendet die vorhandenen Daten-Volumes weiter. Wenn du nur die laufenden Dienste mit ihrem aktuellen Image neu starten willst, genügt im Installationsordner `docker compose restart web worker`.
+
 ### Alltag und Fehlersuche
 
 | Aufgabe | Befehl |
