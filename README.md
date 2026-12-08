@@ -96,18 +96,9 @@ Die reguläre Neuindexierung kann den alten Vektorbestand eines Dokuments bereit
 
 Ein **Embedding-Modell** wandelt einen Text in eine Zahlenliste um. Ähnlich gemeinte Texte lassen sich dadurch auch dann finden, wenn sie unterschiedliche Wörter benutzen. Standardmäßig erledigt E5 Small das auf der CPU des Hub-Servers. BGE-M3 kann diese Aufgabe auf einem GPU-Rechner übernehmen. Wie schnell die Indexierung wird, hängt auch von Dateityp, OCR, Netzwerk und GPU-Auslastung ab.
 
-## Betrieb und Fehlersuche
+## Fehlersuche
 
-Führe diese Befehle im Hub-Projektordner aus.
-
-| Aufgabe | Befehl |
-| --- | --- |
-| Status der Container prüfen | `docker compose ps` |
-| Protokolle von Website und Importdienst lesen | `docker compose logs --tail=80 web worker` |
-| Installierte OCR-Sprachen anzeigen | `docker compose exec worker tesseract --list-langs` |
-| Hub stoppen | `docker compose stop` |
-| Hub wieder starten | `docker compose up -d` |
-| Nach einem Quellcode-Update neu bauen | `docker compose build web && docker compose up -d --no-deps web worker` |
+Die passenden Docker-Befehle stehen unter [Nützliche Befehle](#nützliche-befehle).
 
 - **Import bleibt hängen.** Prüfe zuerst den Status in der Wissensdatenbank und dann das Protokoll des Workers.
 - **Ein Scan liefert keinen Text.** Prüfe in den Einstellungen, ob OCR aktiv ist und Deutsch sowie Englisch ausgewählt sind. Die Ausgabe von `tesseract --list-langs` sollte `deu` und `eng` enthalten.
@@ -131,23 +122,28 @@ Die Originaldateien, Modelle und Datenbanken liegen in Docker-Volumes. PostgreSQ
 
 Im Quellcode liegen die API und der Import unter [backend/](backend/), die Oberfläche unter [frontend/](frontend/) und die DGX-Konfiguration unter [dgx/](dgx/). Für Windows gibt es ein [natives Installationsskript](windows/install-native.ps1), das separat bereitgestellte Laufzeitpakete und ein gebautes Frontend erwartet. Für den Einstieg ist der Linux-Compose-Weg oben vollständig beschrieben.
 
+## Nützliche Befehle
 
+Führe die Befehle im Ordner der laufenden Docker-Installation aus. Dort liegen `compose.yaml` und `.env`. Falls dein Konto für Docker `sudo` braucht, führe die Docker-Befehle in einem interaktiven Terminal mit `sudo` aus.
 
-## **Nützliche Befehle**
+### Knowledge Hub aktualisieren
 
-Alle Befehle werden im Projektordner `knowledge-hub` ausgeführt.
+Führe bei einer Installation aus dem Git-Repository auf dem Branch `main` diese Befehle aus:
 
-| Aktion                           | Befehl                                                                  |
-| -------------------------------- | ----------------------------------------------------------------------- |
-| Knowledge Hub starten            | `docker compose up -d`                                                  |
-| Knowledge Hub stoppen            | `docker compose stop`                                                   |
-| Knowledge Hub neustarten         | `docker compose restart`                                                |
-| Containerstatus anzeigen         | `docker compose ps -a`                                                  |
-| CPU- und RAM-Auslastung anzeigen | `docker compose stats`                                                  |
-| Logs live anzeigen               | `docker compose logs -f`                                                |
-| Import-Worker neustarten         | `docker compose restart worker`                                         |
-| Admin-Passwort anzeigen          | `sed -n 's/^ADMIN_PASSWORD=//p' .env`                                   |
-| Updates herunterladen            | `git pull`                                                              |
-| Anwendung neu bauen und starten  | `docker compose build web && docker compose up -d --no-deps web worker` |
+```bash
+git pull --ff-only &&
+docker compose build web &&
+docker compose up -d --no-deps web worker
+```
 
-**Hinweis:** `docker compose down -v` löscht sämtliche Compose-Volumes und damit auch die gespeicherten Daten. Dieser Befehl sollte nicht für einen regulären Neustart verwendet werden.
+Git holt den neuen Quellcode. Docker baut daraus ein gemeinsames Image für die Weboberfläche und den Import-Worker. Compose startet beide mit dem neuen Image und bindet die vorhandenen Volumes wieder ein. Dokumente, Datenbanken und Einstellungen bleiben dadurch erhalten. Die Weboberfläche kann beim Wechsel kurz ausfallen. Ein regulärer Neustart verwendet das bisherige Image weiter.
+
+### Alltag und Fehlersuche
+
+| Aufgabe | Befehl |
+| --- | --- |
+| Knowledge Hub starten | `docker compose up -d` |
+| Knowledge Hub anhalten | `docker compose stop` |
+| Containerstatus nach einem Update prüfen | `docker compose ps -a` |
+| Letzte Meldungen von Weboberfläche und Import-Worker lesen | `docker compose logs --tail=80 web worker` |
+| CPU- und RAM-Auslastung anzeigen | `docker compose stats --no-stream` |
