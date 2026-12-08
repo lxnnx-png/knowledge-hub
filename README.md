@@ -3,6 +3,8 @@
 
 Knowledge Hub ist eine Wissensdatenbank für eigene Dokumente und E-Mails. Du kannst Dateien importieren, ihren Text durchsuchen und einem KI-Chat Fragen dazu stellen. Der Chat zeigt die verwendeten Quellen an. Die Suche und die Dokumentbibliothek funktionieren auch ohne eingerichteten Chatdienst.
 
+<img width="1917" height="961" alt="image" src="https://github.com/user-attachments/assets/b7654e51-bc0f-4261-b88c-b3e2a0f8b361" />
+
 ## Was der Hub kann
 
 - **Dokumente importieren und verwalten.** Unterstützt werden PDFs, Word- und Excel-Dateien, CSV, Text, Markdown, HTML, E-Mails und gängige Bildformate. Kategorien, Tags, Gültigkeitsdaten und Versionen helfen bei der Organisation.
