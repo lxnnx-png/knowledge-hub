@@ -1,3 +1,4 @@
+
 # Knowledge Hub
 
 Knowledge Hub ist eine Wissensdatenbank für eigene Dokumente und E-Mails. Du kannst Dateien importieren, ihren Text durchsuchen und einem KI-Chat Fragen dazu stellen. Der Chat zeigt die verwendeten Quellen an. Die Suche und die Dokumentbibliothek funktionieren auch ohne eingerichteten Chatdienst.
@@ -110,6 +111,8 @@ Führe diese Befehle im Hub-Projektordner aus.
 - **Die Website ist nur lokal erreichbar.** Das ist die Voreinstellung. Für den Zugriff von einem anderen Rechner verwende den SSH-Tunnel aus dem Schnellstart.
 
 ## Wie die Teile zusammenarbeiten
+
+<img width="1172" height="960" alt="Unbenannt-2026-08-31-1442 excalidraw" src="https://github.com/user-attachments/assets/6da3c5fd-bba8-4677-90f0-9cd7cfd48340" />
 
 | Bestandteil | Aufgabe |
 | --- | --- |
