@@ -137,18 +137,52 @@ def ordered_blocks(blocks):
     return result
 
 
+def ruled_tables(page):
+    drawings = page.get_drawings()
+    if sum(item[0] in {"l", "re"} for drawing in drawings for item in drawing["items"]) < 3:
+        return []
+    tables = []
+    try:
+        for table in page.find_tables(strategy="lines_strict", paths=drawings).tables:
+            cells = [[" ".join((cell or "").split()) for cell in row] for row in table.extract()]
+            if table.col_count < 2 or sum(sum(bool(cell) for cell in row) >= 2 for row in cells) < 2:
+                continue
+            body = "\n".join(" | ".join(row) for row in cells if any(row))
+            tables.append((*table.bbox, body))
+    except (RuntimeError, ValueError):
+        # Keep the original text flow when a PDF grid cannot be interpreted.
+        return []
+    return tables
+
+
 def pdf_text(page):
     import pymupdf
     blocks = []
-    for block in page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)["blocks"]:
-        # PDF generators may store both columns in a single text block.
+    raw_blocks = page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)["blocks"]
+    directions = {}
+    for block in raw_blocks:
+        for line in block["lines"]:
+            direction = line["dir"]
+            directions[direction] = directions.get(direction, 0) + sum(len(span["text"]) for span in line["spans"])
+    dx, dy = max(directions, key=directions.get, default=(1, 0))
+    # PyMuPDF returns unrotated coordinates, including on landscape slides.
+    # Measure boxes along the dominant writing direction before finding columns.
+    rotation = pymupdf.Matrix(dx, -dy, dy, dx, 0, 0)
+    tables = ruled_tables(page) if page.rotation == 0 and (dx, dy) == (1, 0) else []
+    table_boxes = [pymupdf.Rect(table[:4]) for table in tables]
+    for block in raw_blocks:
         lines = []
         previous = None
         for line in block["lines"]:
             text = "".join(span["text"] for span in line["spans"]).strip()
             if not text:
                 continue
-            x0, y0, x1, y1 = line["bbox"]
+            if text.startswith("\x02"):
+                text = "• " + text[1:].lstrip()
+            box = pymupdf.Rect(line["bbox"]) * rotation
+            x0, y0, x1, y1 = box
+            if any((box & table_box).get_area() > box.get_area() / 2 for table_box in table_boxes):
+                continue
             if previous is not None:
                 px0, py0, px1, py1 = previous
                 gap = max(x0 - px1, px0 - x1)
@@ -157,10 +191,10 @@ def pdf_text(page):
                     blocks.append(text_block(lines))
                     lines = []
             lines.append((x0, y0, x1, y1, text))
-            previous = line["bbox"]
+            previous = box
         if lines:
             blocks.append(text_block(lines))
-    return layout_text("\n\n".join(block[4] for block in ordered_blocks(blocks)))
+    return layout_text("\n\n".join(block[4] for block in ordered_blocks(blocks + tables)))
 
 
 def text_block(lines, separator="\n"):

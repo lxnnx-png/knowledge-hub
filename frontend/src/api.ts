@@ -21,7 +21,10 @@ export type Source = {
 export type Message = { id: number | string; role: 'user' | 'assistant'; content: string; sources: Source[] }
 export type Conversation = { id: string; title: string; updated_at: string }
 export type Configuration = {
-  provider: 'openai' | 'ollama'; address: string; port: number | null; model: string
+  search_mode: 'legacy' | 'fulltext' | 'vector' | 'hybrid'
+  search_embedding: 'all' | 'e5' | 'bge'
+  reranking: boolean; reranker_installed: boolean
+  provider: 'openai' | 'openai_public' | 'ollama'; address: string; port: number | null; model: string
   has_api_key: boolean; dgx_status: string; embedding_model: string; chunk_size: number
   embedding_address: string; neighbor_chunks: boolean
   overlap: number; results: number; recency: number; ocr_enabled: boolean

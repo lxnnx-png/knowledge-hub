@@ -125,7 +125,8 @@ export function Chat({ initialId }: { initialId: string | null }) {
     if (follow.current) end.current?.scrollIntoView({ block: 'end' })
   }, [messages])
 
-  const ready = !!config?.address && !!config.model
+  const publicApi = config?.provider === 'openai_public'
+  const ready = !!config?.address && !!config.model && (!publicApi || config.has_api_key)
   const streamId = 'stream'
   async function send(event: FormEvent) {
     event.preventDefault()
@@ -243,7 +244,8 @@ export function Chat({ initialId }: { initialId: string | null }) {
       <div className="chat-bottom">
         {showScroll && <IconButton label="Zur letzten Antwort" onClick={() => { follow.current = true; end.current?.scrollIntoView({ block: 'end' }) }}><ArrowDown size={17} /></IconButton>}
         {!loading && !ready && <Notice tone="info">Für KI-Antworten fehlt ein konfiguriertes Sprachmodell. <a href="#/settings">Zu den Einstellungen</a></Notice>}
-        {ready && config?.dgx_status === 'unreachable' && <Notice tone="info">Die letzte Verbindung zum DGX Spark ist fehlgeschlagen. <a href="#/settings">Einstellungen öffnen</a></Notice>}
+        {ready && publicApi && <p className="muted">Chatfragen, Gesprächsverlauf und passende Dokumentauszüge werden an die öffentliche Modell-API gesendet.</p>}
+        {ready && config?.dgx_status === 'unreachable' && <Notice tone="info">Die letzte Verbindung zum Chatdienst ist fehlgeschlagen. <a href="#/settings">Einstellungen öffnen</a></Notice>}
         {error && <Notice>{error} <a href="#/settings">Einstellungen öffnen</a></Notice>}
         <form className="composer" onSubmit={send}>
           <textarea aria-label="Frage eingeben" value={question} onChange={event => setQuestion(event.target.value)}

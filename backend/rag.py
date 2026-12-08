@@ -4,43 +4,61 @@ import math
 import re
 import socket
 from datetime import date
+from functools import lru_cache
+from threading import Lock
 from urllib.parse import urlsplit
 
 import httpx
 from fastapi import HTTPException
 
-from core import COLLECTION, DGX_COLLECTION, DGX_MODEL, VECTOR_SIZES, db, embed, log, qdrant
+from core import COLLECTION, DGX_COLLECTION, DGX_MODEL, RERANKER_PATH, VECTOR_SIZES, db, embed, log, qdrant
 
+PUBLIC_PROVIDER = "openai_public"
 LOCAL_NETWORKS = tuple(ipaddress.ip_network(network) for network in
                        ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"))
 
 
 def address_parts(config):
+    public = config["provider"] == PUBLIC_PROVIDER
     address = config["address"].strip()
     if not address:
-        raise HTTPException(409, "Trage zuerst die lokale DGX-API-Adresse in den Einstellungen ein.")
+        raise HTTPException(409, "Trage zuerst die API-Adresse des Chatdienstes in den Einstellungen ein.")
+    scheme = "https://" if public else "http://"
     try:
-        parts = urlsplit(address if "://" in address else "http://" + address)
+        parts = urlsplit(address if "://" in address else scheme + address)
         port = config["port"] or parts.port
     except ValueError as exc:
         raise HTTPException(400, "Ungültige API-Adresse oder ungültiger Port.") from exc
     if (parts.scheme not in {"http", "https"} or not parts.hostname or parts.username is not None
             or parts.query or parts.fragment or any(char.isspace() for char in address)
             or not re.fullmatch(r"[a-zA-Z0-9._:-]+", parts.hostname)):
-        raise HTTPException(400, "Verwende eine lokale HTTP- oder HTTPS-Adresse ohne Zugangsdaten.")
+        raise HTTPException(400, "Verwende eine gültige API-Adresse ohne Zugangsdaten.")
+    if public and parts.scheme != "https":
+        raise HTTPException(400, "Öffentliche Chat-APIs benötigen eine HTTPS-Adresse.")
     return parts, port
 
 
-def local_target(config, suffix, timeout=15):
+def api_target(config, suffix, timeout=15):
     parts, port = address_parts(config)
+    public = config["provider"] == PUBLIC_PROVIDER
+    if public and not config["api_key"]:
+        raise HTTPException(409, "Hinterlege den API-Schlüssel des öffentlichen Chatdienstes.")
     port = port or (443 if parts.scheme == "https" else 80)
     try:
         resolved = socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM)
         addresses = list(dict.fromkeys(ipaddress.ip_address(row[4][0]) for row in resolved))
     except (OSError, ValueError) as exc:
-        raise HTTPException(502, "Die DGX-Adresse konnte nicht aufgelöst werden.") from exc
-    if not addresses or any(not any(address in network for network in LOCAL_NETWORKS) for address in addresses):
-        raise HTTPException(400, "Die DGX-API muss eine private LAN- oder Tailscale-Adresse verwenden.")
+        raise HTTPException(502, "Die API-Adresse konnte nicht aufgelöst werden.") from exc
+    if public:
+        if not addresses or any(
+            not address.is_global or address.is_multicast or address.is_reserved
+            or address.is_loopback or address.is_link_local
+            or (address.version == 6 and (address.ipv4_mapped or address.is_site_local))
+            for address in addresses
+        ):
+            raise HTTPException(400, "Öffentliche Chat-APIs müssen auf öffentliche IP-Adressen zeigen.")
+    elif not addresses or any(not any(address in network for network in LOCAL_NETWORKS) for address in addresses):
+        raise HTTPException(400, "Die lokale API muss eine private LAN- oder Tailscale-Adresse verwenden.")
     ip = addresses[0]
     host = f"[{ip}]" if ip.version == 6 else str(ip)
     original_host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
@@ -57,14 +75,14 @@ def local_target(config, suffix, timeout=15):
 
 
 def list_models(config):
-    suffix = "models" if config["provider"] == "openai" else "tags"
-    client, url, extensions = local_target(config, suffix)
+    suffix = "models" if config["provider"] != "ollama" else "tags"
+    client, url, extensions = api_target(config, suffix)
     with client:
         try:
             response = client.get(url, extensions=extensions)
             response.raise_for_status()
             raw = response.json()
-            if config["provider"] == "openai":
+            if config["provider"] != "ollama":
                 models = [item["id"] for item in raw["data"]]
             else:
                 models = [item.get("model") or item["name"] for item in raw["models"]]
@@ -83,7 +101,7 @@ def embedding_connection(config):
 
 def remote_embeddings(texts, config):
     try:
-        client, url, extensions = local_target(embedding_connection(config), "embed", timeout=60)
+        client, url, extensions = api_target(embedding_connection(config), "embed", timeout=60)
         with client:
             response = client.post(url, extensions=extensions, json={
                 "model": DGX_MODEL, "input": texts, "truncate": False,
@@ -134,9 +152,116 @@ def add_neighbors(conn, hits):
     return result
 
 
+IDENTIFIER = re.compile(
+    r"\b(?:(?:(?:DIN|EN|ISO|IEC|ASTM)[ \t.-]*)+[A-Z]?[ \t.-]*\d+(?:[ \t.\-‐‑–—]+\d+)*"
+    r"|\d{2,7}[ \t]*[-‐‑–—][ \t]*\d{2}[ \t]*[-‐‑–—][ \t]*\d)\b",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def lexical_candidates(conn, question, ids, candidates, legacy):
+    needle = question.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    if legacy:
+        return conn.execute("""
+            WITH search_input AS (SELECT websearch_to_tsquery('simple', %s) AS query, %s::text AS literal)
+            SELECT id, ts_rank_cd(search, query, 32) + CASE WHEN body ILIKE literal THEN 1 ELSE 0 END AS score
+            FROM chunks CROSS JOIN search_input
+            WHERE document_id = ANY(%s::uuid[]) AND (search @@ query OR body ILIKE literal)
+            ORDER BY score DESC, id LIMIT %s
+            """, (question, "%" + needle + "%", ids, candidates)).fetchall()
+
+    patterns = []
+    for identifier in IDENTIFIER.findall(question)[:8]:
+        parts = re.findall(r"[A-Za-z]+|[0-9]+", identifier)
+        first, *rest = parts
+        separators = ["[ .\t‐‑–—-]*" if a.isalpha() or b.isalpha() else "[ .\t‐‑–—-]+"
+                      for a, b in zip(parts, rest)]
+        pattern = first + "".join(separator + part for separator, part in zip(separators, rest))
+        # Keep identifiers distinct from substrings of longer identifiers.
+        patterns.append(r"(?:^|[^[:alnum:]])" + pattern + r"(?:$|[^[:alnum:]])")
+
+    return conn.execute("""
+        WITH terms AS MATERIALIZED (
+            SELECT language, term FROM (
+                SELECT 'german' AS language, unnest(tsvector_to_array(to_tsvector('german', %(question)s))) AS term
+                UNION ALL
+                SELECT 'english', unnest(tsvector_to_array(to_tsvector('english', %(question)s)))
+            ) words
+            WHERE length(term) >= 3
+            ORDER BY length(term) DESC, term, language LIMIT 32
+        ),
+        input AS MATERIALIZED (
+            SELECT websearch_to_tsquery('simple', %(question)s) AS simple,
+                   websearch_to_tsquery('german', %(question)s) AS german,
+                   websearch_to_tsquery('english', %(question)s) AS english,
+                   coalesce(string_agg(DISTINCT quote_literal(term) || ':*', ' | '), '')::tsquery AS prefixes
+            FROM terms
+        ),
+        texts AS MATERIALIZED (
+            SELECT chunks.id, search, body ~* ANY(%(patterns)s::text[]) AS identifier_match,
+                   body ILIKE %(literal)s AS literal_match,
+                   to_tsvector('german', body) AS german_body, to_tsvector('english', body) AS english_body
+            FROM chunks CROSS JOIN input
+            WHERE document_id=ANY(%(ids)s::uuid[])
+                AND (search @@ simple OR search @@ prefixes
+                     OR body ~* ANY(%(patterns)s::text[]) OR body ILIKE %(literal)s)
+        ),
+        ranked AS MATERIALIZED (
+            SELECT id, identifier_match, CASE WHEN identifier_match THEN 2 ELSE 0 END
+                + CASE WHEN literal_match THEN 1 ELSE 0 END
+                + greatest(ts_rank_cd(search, simple, 32),
+                           ts_rank_cd(german_body, german, 32),
+                           ts_rank_cd(english_body, english, 32))
+                + 0.7 * coalesce((
+                    SELECT sum(length(term)) FILTER (
+                        WHERE term = ANY(tsvector_to_array(CASE language
+                            WHEN 'german' THEN german_body ELSE english_body END))
+                    )::float / nullif(sum(length(term)), 0)
+                    FROM terms
+                ), 0) AS score
+            FROM texts CROSS JOIN input
+        )
+        SELECT id,score,identifier_match FROM ranked WHERE score > 0 ORDER BY score DESC,id LIMIT %(limit)s
+        """, {"question": question, "patterns": patterns, "literal": "%" + needle + "%",
+              "ids": ids, "limit": candidates}).fetchall()
+
+
+@lru_cache(maxsize=1)
+def reranker():
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(RERANKER_PATH, local_files_only=True)
+    model = AutoModelForSequenceClassification.from_pretrained(
+        RERANKER_PATH, local_files_only=True, use_safetensors=True,
+    ).eval()
+    return tokenizer, model
+
+
+reranking_lock = Lock()
+
+
+def rerank_scores(question, rows):
+    import torch
+
+    scores = []
+    with reranking_lock, torch.inference_mode():
+        torch.set_num_threads(2)
+        tokenizer, model = reranker()
+        for start in range(0, len(rows), 8):
+            batch = rows[start:start + 8]
+            tokens = tokenizer([question] * len(batch), [row["body"] for row in batch],
+                               truncation=True, max_length=512, padding=True, return_tensors="pt")
+            scores.extend(model(**tokens).logits.flatten().sigmoid().tolist())
+    if len(scores) != len(rows) or not all(math.isfinite(score) for score in scores):
+        raise ValueError("Ungültige Reranking-Scores")
+    return scores
+
+
 def fetch_context(question, config, document_ids, categories):
     size = int(config["results"])
     candidates = max(24, size * 5)
+    mode = config.get("search_mode", "legacy")
+    selected = {"e5": COLLECTION, "bge": DGX_COLLECTION}.get(config.get("search_embedding"))
     conditions = ["status='ready'", "coalesce(valid_from, '-infinity'::date) <= current_date"]
     params = []
     if document_ids:
@@ -155,7 +280,10 @@ def fetch_context(question, config, document_ids, categories):
         if not ids:
             return []
         sem = []
+        semantic_ranks = {}
         for collection, group in groups.items():
+            if mode == "fulltext" or (selected and collection != selected):
+                continue
             if collection == DGX_COLLECTION:
                 if not config["embedding_address"]:
                     continue
@@ -166,22 +294,36 @@ def fetch_context(question, config, document_ids, categories):
                     continue
             else:
                 query = embed([question], "query: ")[0]
-            sem.extend(qdrant("POST", f"/collections/{collection}/points/query", {
-                "query": query, "limit": candidates, "with_payload": False,
-                "filter": {"must": [{"key": "document_id", "match": {"any": [str(item) for item in group]}}]},
-            })["points"])
-        needle = question.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        lexical = conn.execute("""
-            WITH search_input AS (SELECT websearch_to_tsquery('simple', %s) AS query, %s::text AS literal)
-            SELECT id, ts_rank_cd(search, query, 32) + CASE WHEN body ILIKE literal THEN 1 ELSE 0 END AS score
-            FROM chunks CROSS JOIN search_input
-            WHERE document_id = ANY(%s::uuid[]) AND (search @@ query OR body ILIKE literal)
-            ORDER BY score DESC, id LIMIT %s
-            """, (question, "%" + needle + "%", ids, candidates)).fetchall()
-        scores = {str(item["id"]): [max(0, min(1, (item["score"] + 1) / 2)), 0] for item in sem}
-        peak = max((item["score"] for item in lexical), default=1) or 1
-        for item in lexical:
-            scores.setdefault(str(item["id"]), [0, 0])[1] = item["score"] / peak
+            try:
+                points = qdrant("POST", f"/collections/{collection}/points/query", {
+                    "query": query, "limit": candidates, "with_payload": False,
+                    "filter": {"must": [{"key": "document_id", "match": {"any": [str(item) for item in group]}}]},
+                })["points"]
+            except httpx.HTTPError:
+                if mode != "hybrid":
+                    raise
+                log.warning("Vektorsuche nicht verfügbar. Verwende Volltexttreffer für %s.", collection)
+                continue
+            sem.extend(points)
+            semantic_ranks.update((str(item["id"]), rank) for rank, item in enumerate(points, 1))
+
+        lexical = lexical_candidates(conn, question, ids, candidates, mode == "legacy") if mode != "vector" else []
+        if mode == "hybrid":
+            # Fuse ranks because cosine scores from different models are not calibrated.
+            scores = {key: 61 / (60 + rank) / 2 for key, rank in semantic_ranks.items()}
+            for rank, item in enumerate(lexical, 1):
+                key = str(item["id"])
+                exact_boost = 0.25 if item["identifier_match"] else 0
+                scores[key] = scores.get(key, 0) + 61 / (60 + rank) / 2 + exact_boost + 0.15 * min(1, item["score"])
+        else:
+            semantic = {str(item["id"]): max(0, min(1, (item["score"] + 1) / 2)) for item in sem}
+            peak = max((item["score"] for item in lexical), default=1) or 1
+            exact = {str(item["id"]): item["score"] / peak for item in lexical}
+            if mode == "legacy" and lexical:
+                scores = {key: 0.75 * semantic.get(key, 0) + 0.25 * exact.get(key, 0)
+                          for key in semantic.keys() | exact.keys()}
+            else:
+                scores = exact if mode == "fulltext" else semantic
         if not scores:
             return []
         rows = conn.execute(f"""
@@ -192,21 +334,32 @@ def fetch_context(question, config, document_ids, categories):
         today = date.today()
         weight = config["recency"] / 100
         for row in rows:
-            semantic, exact = scores[str(row["id"])]
-            relevance = 0.75 * semantic + 0.25 * exact if lexical else semantic
+            relevance = scores[str(row["id"])]
             reference = row["valid_from"] or row["document_date"]
             freshness = 1 / (1 + max(0, (today - reference).days) / 730) if reference else 0.5
             row["expired"] = bool(row["valid_to"] and row["valid_to"] < today)
             if row["expired"] or row["outdated"]:
                 freshness *= 0.15
             row["score"] = (1 - weight) * relevance + weight * freshness
-        hits = sorted(rows, key=lambda row: row["score"], reverse=True)[:size]
+        ordered = sorted(rows, key=lambda row: row["score"], reverse=True)
+        if config.get("reranking") and ordered:
+            pool = ordered[:max(24, size * 2)]
+            try:
+                model_scores = rerank_scores(question, pool)
+            except (OSError, RuntimeError, ValueError):
+                log.warning("Reranking nicht verfügbar. Verwende die ursprüngliche Trefferreihenfolge.")
+            else:
+                weighted = zip(model_scores, pool)
+                ordered = [row for _, row in sorted(
+                    weighted, key=lambda item: 0.7 * item[0] + 0.3 * item[1]["score"], reverse=True,
+                )]
+        hits = ordered[:size]
         return add_neighbors(conn, hits) if config["neighbor_chunks"] else hits
 
 
 def response_tokens(config, messages):
-    openai = config["provider"] == "openai"
-    client, url, extensions = local_target(config, "chat/completions" if openai else "chat", timeout=120)
+    openai = config["provider"] != "ollama"
+    client, url, extensions = api_target(config, "chat/completions" if openai else "chat", timeout=120)
     payload = {"model": config["model"], "messages": messages, "stream": True}
     with client, client.stream("POST", url, extensions=extensions, json=payload) as response:
         response.raise_for_status()

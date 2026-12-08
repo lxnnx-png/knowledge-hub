@@ -59,12 +59,38 @@ ssh -N -L 8787:127.0.0.1:8787 BENUTZER@DEIN-SERVER
 
 ## Ein Sprachmodell für den Chat verbinden
 
-Öffne **Einstellungen → DGX Spark**. Du kannst einen DGX Spark oder einen anderen erreichbaren Modellserver in deinem privaten Netz nutzen.
+Öffne **Einstellungen → Chatmodell**. Du kannst einen DGX Spark oder einen anderen erreichbaren Modellserver in deinem privaten Netz nutzen.
 
-1. Wähle **OpenAI-kompatibel**, etwa für SGLang oder vLLM, oder **Ollama**.
+1. Wähle **OpenAI-kompatibel (lokal)**, etwa für SGLang oder vLLM, oder **Ollama**.
 2. Trage Adresse und Port des Modellservers ein. Beispiele sind `http://192.168.1.50:8000/v1` und `http://192.168.1.50:11434`. Verwende die private Adresse deines Servers. `127.0.0.1` würde aus dem Docker-Container auf den Container selbst zeigen.
 3. Trage bei Bedarf den API-Schlüssel ein. Speichere die Einstellungen, rufe die verfügbare Modellliste ab und speichere die Auswahl des Chatmodells.
 4. Verwende **Verbindung testen** und probiere anschließend eine Frage im Chat aus.
+
+### DeepSeek oder einen anderen öffentlichen Anbieter verbinden
+
+1. Wähle unter **Einstellungen → Chatmodell** die Option **OpenAI-kompatibel (öffentlich)**.
+2. Trage für DeepSeek `https://api.deepseek.com` und deinen DeepSeek-API-Schlüssel ein. Bei anderen Anbietern übernimm die HTTPS-Basisadresse inklusive API-Pfad, etwa `/v1`, aus deren Dokumentation. [DeepSeek API-Dokumentation](https://api-docs.deepseek.com/)
+3. Rufe **Modelle abrufen** auf, wähle ein Chatmodell wie `deepseek-flash` und speichere. Du kannst die Modell-ID auch direkt eingeben.
+
+Der Chat verwendet den API-Schlüssel des eingestellten Anbieters. Bei einem öffentlichen Anbieter sendet Knowledge Hub die Chatfrage, den jüngsten Gesprächsverlauf und passende Dokumentauszüge an dessen API.
+
+## Suchmodi vergleichen
+
+Unter **Einstellungen → Embeddings und Suche** ist **Bisherige Suche** vorbelegt. Sie verwendet die bisherige Kombination mit unveränderten Gewichten. Für Vergleiche stehen Volltextsuche, Vektorsuche und hybride Suche mit Rangfusion zur Auswahl. Die Volltextsuche berücksichtigt deutsche und englische Wortformen sowie typische Schreibvarianten von Norm- und CAS-Nummern. Die Vektorsuche kann alle vorhandenen Modellindizes oder nur den ausgewählten Modellindex abfragen. Die Auswahl des **Embedding-Modells** darüber gilt für neue Importe und explizite Neuindexierungen.
+
+**Reranking** lässt sich unabhängig zuschalten. MiniLM sortiert die besten Kandidaten lokal neu. Der Download ist optional. Ist das Modell zur Laufzeit nicht verfügbar, bleibt die ursprüngliche Reihenfolge erhalten. [MiniLM-Modellkarte](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1)
+
+```bash
+docker compose --profile setup run --rm model python download_model.py --reranker
+```
+
+Die PDF-Erkennung verwendet die Schreibrichtung für gedrehte Seiten und übernimmt eindeutig erkannte Rastertabellen zeilenweise. Die Korrekturen greifen beim Import. Bei Bedarf können bestehende Dokumente mit **Alle Dokumente neu indexieren** erneut verarbeitet werden. Der Worker liest dabei die vorhandenen Originaldateien.
+
+### Rückkehr zur vorherigen Konfiguration
+
+Für einen Suchvergleich kannst du ohne Neuindexierung **Bisherige Suche**, **Alle vorhandenen Modellindizes** und deaktiviertes Reranking wählen. Notiere vor einer Änderung die tatsächlich gespeicherten Werte, den Stand der Anwendung und die Collection-Konfigurationen. Vor einer produktiven Neuindexierung sichere bei pausierten Web- und Worker-Diensten die PostgreSQL-Datenbank (einschließlich der Tabelle `settings`), die beiden vorhandenen Qdrant-Collections als Snapshots und das Volume mit den Originaldateien. Ein konsistenter Rücksprung stellt Datenbank und Snapshots aus demselben Sicherungszeitpunkt gemeinsam wieder her. Prüfe den Restore zuerst in einer separaten Instanz. [Qdrant-Snapshots](https://qdrant.tech/documentation/concepts/snapshots/)
+
+Die reguläre Neuindexierung kann den alten Vektorbestand eines Dokuments bereits ersetzen, bevor der neue fertig ist. Verwende für einen Modellvergleich deshalb bevorzugt eine Kopie des Bestands. [Docker-Volumes sichern](https://docs.docker.com/engine/storage/volumes/#back-up-restore-or-migrate-data-volumes)
 
 ## Optional mit BGE-M3 auf einem DGX Spark indexieren
 
