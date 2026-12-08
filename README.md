@@ -59,9 +59,9 @@ ssh -N -L 8787:127.0.0.1:8787 BENUTZER@DEIN-SERVER
 
 ## Ein Sprachmodell für den Chat verbinden
 
-Öffne **Einstellungen → Chatmodell**. Du kannst einen DGX Spark oder einen anderen erreichbaren Modellserver in deinem privaten Netz nutzen.
+Öffne **Einstellungen → Chatmodell**. Du kannst einen DGX Spark, einen anderen Modellserver in deinem privaten Netz oder einen öffentlichen Anbieter verbinden.
 
-1. Wähle **OpenAI-kompatibel (lokal)**, etwa für SGLang oder vLLM, oder **Ollama**.
+1. Wähle für einen lokalen Dienst **OpenAI-kompatibel (lokal)** oder **Ollama**. Für externe Anbieter findest du die Einrichtung im Abschnitt zu DeepSeek.
 2. Trage Adresse und Port des Modellservers ein. Beispiele sind `http://192.168.1.50:8000/v1` und `http://192.168.1.50:11434`. Verwende die private Adresse deines Servers. `127.0.0.1` würde aus dem Docker-Container auf den Container selbst zeigen.
 3. Trage bei Bedarf den API-Schlüssel ein. Speichere die Einstellungen, rufe die verfügbare Modellliste ab und speichere die Auswahl des Chatmodells.
 4. Verwende **Verbindung testen** und probiere anschließend eine Frage im Chat aus.
@@ -95,30 +95,6 @@ Die reguläre Neuindexierung kann den alten Vektorbestand eines Dokuments bereit
 ## Optional mit BGE-M3 auf einem DGX Spark indexieren
 
 Ein **Embedding-Modell** wandelt einen Text in eine Zahlenliste um. Ähnlich gemeinte Texte lassen sich dadurch auch dann finden, wenn sie unterschiedliche Wörter benutzen. Standardmäßig erledigt E5 Small das auf der CPU des Hub-Servers. BGE-M3 kann diese Aufgabe auf einem GPU-Rechner übernehmen. Wie schnell die Indexierung wird, hängt auch von Dateityp, OCR, Netzwerk und GPU-Auslastung ab.
-
-### Auf dem DGX Spark
-
-Auf dem DGX müssen Docker Compose mit GPU-Unterstützung und die NVIDIA Container Toolkit eingerichtet sein. Das Beispiel startet Ollama in einem eigenen Container. Die Modelldateien liegen in einem Docker-Volume. Ein vorhandener Qwen- oder SGLang-Container kann daneben weiterlaufen. [Ollama mit Docker](https://docs.ollama.com/docker)
-
-Klone dieses Repository auch auf dem DGX und wechsle dort in den Projektordner. Setze `DGX_BIND_ADDRESS` auf die private IP-Adresse des **DGX**, etwa seine Tailscale-Adresse. Verwende einen Endpunkt, den du nur für berechtigte Geräte erreichbar machst. Der Ollama-Beispieldienst bringt keine eigene Anmeldung mit.
-
-```bash
-export DGX_BIND_ADDRESS=192.168.1.50
-docker compose -f dgx/compose.yaml up -d
-docker compose -f dgx/compose.yaml exec embeddings ollama pull bge-m3
-docker compose -f dgx/compose.yaml ps
-```
-
-Der Port `11434` muss auf dieser Adresse frei und vom Hub erreichbar sein. Falls bereits ein erreichbarer Ollama-Dienst vorhanden ist, reicht es, dort `ollama pull bge-m3` auszuführen.
-
-### Im Knowledge Hub
-
-1. Wähle unter **Einstellungen → Embeddings und Suche** das Modell **BGE-M3** und trage die Ollama-Adresse ein, etwa `http://192.168.1.50:11434`.
-2. Klicke **Embeddings testen**. Der Test erzeugt zwei Beispiel-Embeddings und prüft, ob sie je 1.024 Werte enthalten.
-3. Speichere die Einstellungen. Neue Importe nutzen anschließend das neue Modell.
-4. Wenn du auch den Bestand neu verarbeiten möchtest, klicke **Alle Dokumente neu indexieren**. Während der Verarbeitung können die betroffenen Dokumente vorübergehend aus der Suche ausgeblendet sein. Einzelne Dokumente lassen sich über ihre Detailansicht neu indexieren.
-
-E5 Small und BGE-M3 haben getrennte Vektorsammlungen in Qdrant. Suchtreffer können aus beiden Sammlungen stammen. Ist der DGX vorübergehend offline, bleiben für bereits mit BGE-M3 indexierte Dokumente Volltexttreffer verfügbar. Die im Chat ausgewählten Textabschnitte gehen an den eingestellten Chatdienst. Bei BGE-M3 erhält Ollama zusätzlich die Texte zur Indexierung und die Suchanfragen.
 
 ## Betrieb und Fehlersuche
 
@@ -154,3 +130,24 @@ Führe diese Befehle im Hub-Projektordner aus.
 Die Originaldateien, Modelle und Datenbanken liegen in Docker-Volumes. PostgreSQL und Qdrant sind in der Compose-Konfiguration nur im internen Docker-Netz erreichbar. Sichere bei Bedarf die Datei `.env`, einen PostgreSQL-Dump, das Volume mit den Originaldateien und die Qdrant-Daten an einem geschützten Ort. `docker compose down -v` löscht die Compose-Volumes samt Daten.
 
 Im Quellcode liegen die API und der Import unter [backend/](backend/), die Oberfläche unter [frontend/](frontend/) und die DGX-Konfiguration unter [dgx/](dgx/). Für Windows gibt es ein [natives Installationsskript](windows/install-native.ps1), das separat bereitgestellte Laufzeitpakete und ein gebautes Frontend erwartet. Für den Einstieg ist der Linux-Compose-Weg oben vollständig beschrieben.
+
+
+
+## **Nützliche Befehle**
+
+Alle Befehle werden im Projektordner `knowledge-hub` ausgeführt.
+
+| Aktion                           | Befehl                                                                  |
+| -------------------------------- | ----------------------------------------------------------------------- |
+| Knowledge Hub starten            | `docker compose up -d`                                                  |
+| Knowledge Hub stoppen            | `docker compose stop`                                                   |
+| Knowledge Hub neustarten         | `docker compose restart`                                                |
+| Containerstatus anzeigen         | `docker compose ps -a`                                                  |
+| CPU- und RAM-Auslastung anzeigen | `docker compose stats`                                                  |
+| Logs live anzeigen               | `docker compose logs -f`                                                |
+| Import-Worker neustarten         | `docker compose restart worker`                                         |
+| Admin-Passwort anzeigen          | `sed -n 's/^ADMIN_PASSWORD=//p' .env`                                   |
+| Updates herunterladen            | `git pull`                                                              |
+| Anwendung neu bauen und starten  | `docker compose build web && docker compose up -d --no-deps web worker` |
+
+**Hinweis:** `docker compose down -v` löscht sämtliche Compose-Volumes und damit auch die gespeicherten Daten. Dieser Befehl sollte nicht für einen regulären Neustart verwendet werden.
