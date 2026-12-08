@@ -18,6 +18,12 @@ Knowledge Hub ist eine Wissensdatenbank für eigene Dokumente und E-Mails. Du ka
 
 Du brauchst einen Linux-Rechner, Git, Docker Engine mit Docker Compose v2 sowie Bash, OpenSSL und die Werkzeuge `ip` und `ss`. Dein Konto muss Docker ausführen dürfen. Für den ersten Start braucht Docker Internetzugang, um Container, Bibliotheken und das lokale E5-Modell herunterzuladen. Eine GPU ist für den Standardbetrieb optional. [Docker Compose installieren](https://docs.docker.com/compose/install/)
 
+Vorraussetzungen installieren
+```bash
+sudo apt update
+sudo apt install -y git bash openssl iproute2 curl ca-certificates
+```
+
 ```bash
 git --version
 docker compose version
