@@ -1,0 +1,15 @@
+.env
+.env.*
+data/
+runtime/
+wsl/
+backups/
+installations/
+frontend/node_modules/
+frontend/dist/
+__pycache__/
+*.pyc
+*.dump
+*.age
+*.tar.gz
+*.tsbuildinfo

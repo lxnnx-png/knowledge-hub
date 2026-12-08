@@ -1,0 +1,17 @@
+name: knowledge-hub-dgx
+services:
+  embeddings:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    gpus: all
+    environment:
+      OLLAMA_KEEP_ALIVE: 5m
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_NO_CLOUD: "1"
+    ports:
+      - "${DGX_BIND_ADDRESS:?DGX_BIND_ADDRESS fehlt}:11434:11434"
+    volumes:
+      - models:/root/.ollama
+volumes:
+  models:

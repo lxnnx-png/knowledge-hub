@@ -1,0 +1,12 @@
+data
+.env
+.git
+frontend/node_modules
+frontend/dist
+**/__pycache__
+*.tar.gz
+runtime
+wsl
+windows
+backups
+installations
