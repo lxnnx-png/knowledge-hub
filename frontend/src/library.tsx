@@ -146,11 +146,15 @@ export function Library({ documentId, sourcePage }: { documentId: string | null;
       </div>
     </Modal>}
     {documentId && <DocumentModal key={documentId + ':' + sourcePage} id={documentId} page={sourcePage}
-      onClose={() => navigate('library')} onChange={() => setRevision(value => value + 1)} />}
+      onClose={() => navigate('library')} onOpenDocument={id => navigate('library', { doc: id })}
+      onChange={() => setRevision(value => value + 1)} />}
   </div>
 }
 
-function DocumentModal({ id, page, onClose, onChange }: { id: string; page: string | null; onClose: () => void; onChange: () => void }) {
+export function DocumentModal({ id, page, onClose, onOpenDocument, onChange }: {
+  id: string; page: string | null; onClose: () => void
+  onOpenDocument: (id: string, page: string | null) => void; onChange?: () => void
+}) {
   const [doc, setDoc] = useState<Detail>()
   const [draft, setDraft] = useState<(Metadata & { outdated: boolean })>()
   const [tab, setTab] = useState<'text' | 'details'>('text')
@@ -167,7 +171,7 @@ function DocumentModal({ id, page, onClose, onChange }: { id: string; page: stri
     const ctrl = new AbortController()
     api<Detail>(path, 'GET', undefined, ctrl.signal).then(result => { setDoc(result); setDraft(result) },
       problem => { if (!ctrl.signal.aborted) setError(explain(problem)) })
-    setLoadingText(true)
+    setText(''); setNext(null); setLoadingText(true)
     api<{ text: string; next: number | null }>(path + '/text?offset=0' + filter, 'GET', undefined, ctrl.signal)
       .then(result => { setText(result.text); setNext(result.next) }, problem => {
         if (!ctrl.signal.aborted) setError(explain(problem))
@@ -178,7 +182,7 @@ function DocumentModal({ id, page, onClose, onChange }: { id: string; page: stri
     setBusy(true); setError('')
     try {
       await api(path + suffix, method, data)
-      onChange()
+      onChange?.()
       if (method === 'DELETE') onClose()
       else setRevision(value => value + 1)
     } catch (problem) { setError(explain(problem)) }
@@ -207,7 +211,7 @@ function DocumentModal({ id, page, onClose, onChange }: { id: string; page: stri
       </div>
       <div className="modal-body">
         {tab === 'text' && <>
-          {filter && <div className="source-page-label">Seite {page} <button className="text-link" onClick={() => navigate('library', { doc: id })}>Ganzes Dokument anzeigen</button></div>}
+          {filter && <div className="source-page-label">Seite {page} <button className="text-link" onClick={() => onOpenDocument(id, null)}>Ganzes Dokument anzeigen</button></div>}
           {text ? <pre className="extracted-text">{text}</pre> : loadingText ? <Loading /> : <p className="muted">Für diese Vorschau ist noch kein Text verfügbar.</p>}
           {next != null && <Button variant="secondary" busy={loadingText} onClick={more}>Mehr Text laden</Button>}
         </>}
@@ -220,21 +224,21 @@ function DocumentModal({ id, page, onClose, onChange }: { id: string; page: stri
           </dl>}
           {doc.email.attachment_notes?.map(note => <Notice key={note} tone="info">{note}</Notice>)}
           {!!doc.attachments.length && <div className="detail-actions">{doc.attachments.map(item =>
-            <Button variant="secondary" key={item.id} onClick={() => navigate('library', { doc: item.id })}>{item.title}</Button>)}</div>}
-          <fieldset disabled={!editable || busy}><MetadataFields value={draft} onChange={value => setDraft({ ...value, outdated: draft.outdated })} />
+            <Button variant="secondary" key={item.id} onClick={() => onOpenDocument(item.id, null)}>{item.title}</Button>)}</div>}
+          <fieldset disabled={!onChange || !editable || busy}><MetadataFields value={draft} onChange={value => setDraft({ ...value, outdated: draft.outdated })} />
             <label className="checkbox"><input type="checkbox" checked={draft.outdated}
               onChange={event => setDraft({ ...draft, outdated: event.target.checked })} />Als überholt markieren</label>
           </fieldset>
-          <Button disabled={!editable} busy={busy} onClick={() => action('PATCH', '', draft)}>Änderungen speichern</Button>
+          {onChange && <Button disabled={!editable} busy={busy} onClick={() => action('PATCH', '', draft)}>Änderungen speichern</Button>}
         </div>}
       </div>
-      <div className="modal-footer">
+      {onChange && <div className="modal-footer">
         <Button variant="secondary" disabled={!editable || busy} onClick={() => action('POST', '/reindex')}><RefreshCw size={15} />Neu indexieren</Button>
         {!doc.parent_id && doc.status === 'ready' && !doc.outdated && <Button variant="secondary" disabled={busy}
           onClick={() => navigate('import', { replaces: id })}><Plus size={15} />Neue Version</Button>}
         <Button variant="ghost" className="danger-text" disabled={doc.status === 'processing' || busy} onClick={() => setConfirm(true)}>
           <Trash2 size={15} />{doc.status === 'deleting' ? 'Löschung erneut anstoßen' : 'Löschen'}</Button>
-      </div>
+      </div>}
       {confirm && <div className="confirm-box"><p>Dokument, Originaldatei, Anhänge und Suchvektoren endgültig löschen?</p>
         <Button variant="secondary" onClick={() => setConfirm(false)}>Abbrechen</Button>
         <Button variant="danger" busy={busy} onClick={() => action('DELETE')}>Endgültig löschen</Button></div>}

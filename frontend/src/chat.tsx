@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpRight, Check, Copy as CopyIcon, FileText, ListFilter, LoaderCircle, MessageSquare, Plus, Sparkles, Square, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Copy as CopyIcon, FileText, ListFilter, LoaderCircle, MessageSquare, Plus, Sparkles, Square, Trash2 } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { api, copyText, explain, formattedDate, navigate, responseError, type Configuration,
   type Conversation, type Doc, type Message, type Source } from './api'
+import { DocumentModal } from './library'
 import { Button, Empty, IconButton, Loading, Modal, Notice } from './ui'
 
 function Copy({ text, title = 'Antwort kopieren' }: { text: string; title?: string }) {
@@ -20,25 +21,25 @@ function Copy({ text, title = 'Antwort kopieren' }: { text: string; title?: stri
     }}>{copied ? <Check size={16} /> : <CopyIcon size={16} />}</IconButton>
 }
 
-function sourceHref(source: Source) {
-  const params = new URLSearchParams({ doc: source.document_id })
-  if (source.page) params.set('page', String(source.page))
-  return '#/library?' + params
-}
-
-function MessageBody({ message, typing }: { message: Message; typing: boolean }) {
+function MessageBody({ message, typing, onSource }: {
+  message: Message; typing: boolean; onSource: (source: Source, trigger: HTMLButtonElement) => void
+}) {
   if (message.role === 'user') return <article className="user-message"><p>{message.content}</p></article>
   const markdown = message.content.replace(/\[([1-9][0-9]*)\](?!\()/g, (original, number: string) => {
     const source = message.sources.find(item => item.number === Number(number))
-    return source ? `[${number}](${sourceHref(source)})` : original
+    return source ? `[${number}](#quelle-${source.number})` : original
   })
   return <article className="assistant-message">
     <div className="assistant-name"><div className="assistant-avatar"><Sparkles size={16} /></div><strong>Knowledge Hub</strong>
       {typing && <LoaderCircle size={15} className="spinner" />}</div>
     {message.content ? <div className="markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{
       img: ({ alt }) => <span>{alt}</span>,
-      a: ({ href, children }) => href?.startsWith('#/library?doc=') ?
-        <a className="citation" href={href}>{children}</a> : <span>{children}</span>,
+      a: ({ href, children }) => {
+        const source = message.sources.find(item => href === '#quelle-' + item.number)
+        return source ? <button type="button" className="citation" aria-haspopup="dialog"
+          aria-label={'Quelle ' + source.number + ': ' + source.title}
+          onClick={event => onSource(source, event.currentTarget)}>{children}</button> : <span>{children}</span>
+      },
       table: ({ children }) => <div className="table-scroll"><table>{children}</table></div>,
       pre: ({ children, node }) => {
         const code = node?.children.find(child => child.type === 'element')
@@ -47,10 +48,11 @@ function MessageBody({ message, typing }: { message: Message; typing: boolean })
       },
     }}>{markdown}</Markdown></div> : <p className="answer-loading">Suche nach passenden Quellen …</p>}
     {!!message.sources.length && <div className="sources"><strong>Quellen</strong><div>
-      {message.sources.map(source => <a className="source-card" key={source.number} href={sourceHref(source)}>
+      {message.sources.map(source => <button type="button" className="source-card" key={source.number} aria-haspopup="dialog"
+        onClick={event => onSource(source, event.currentTarget)}>
         <span className="source-number">{source.number}</span><span className="source-content"><b>{source.title}</b><small>
           {[source.document_date && formattedDate(source.document_date), source.page ? 'Seite ' + source.page : 'Abschnitt ' + source.position,
-            source.outdated ? 'Überholt' : source.expired ? 'Abgelaufen' : ''].filter(Boolean).join(' · ')}</small></span><ArrowUpRight size={14} /></a>)}
+            source.outdated ? 'Überholt' : source.expired ? 'Abgelaufen' : ''].filter(Boolean).join(' · ')}</small></span><FileText size={14} /></button>)}
     </div></div>}
     {!typing && message.content && <Copy text={message.content} />}
   </article>
@@ -69,6 +71,8 @@ export function Chat({ initialId }: { initialId: string | null }) {
   const [error, setError] = useState('')
   const [filters, setFilters] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const [preview, setPreview] = useState<{ id: string; page: string | null }>()
+  const sourceTrigger = useRef<HTMLButtonElement>(null)
   const [categories, setCategories] = useState<string[]>([])
   const [docs, setDocs] = useState<Doc[]>([])
   const [allDocs, setAllDocs] = useState(0)
@@ -107,7 +111,7 @@ export function Chat({ initialId }: { initialId: string | null }) {
   }, [filters, docSearch])
   useEffect(() => {
     if (initialId === active.current) return
-    setError(''); setQuestion(''); follow.current = true
+    setError(''); setQuestion(''); setPreview(undefined); follow.current = true
     active.current = initialId
     const controller = new AbortController()
     setMessages([])
@@ -230,7 +234,10 @@ export function Chat({ initialId }: { initialId: string | null }) {
         {loading ? <Loading /> : !messages.length ? <Empty icon={Sparkles} title="Was möchtest du wissen?"
           description="Stelle eine Frage zu deinen importierten Dokumenten und E-Mails." /> :
           <div className="message-list" aria-live="polite">{messages.map(message => <MessageBody key={message.id}
-            message={message} typing={busy && message.id === streamId} />)}</div>}
+            message={message} typing={busy && message.id === streamId} onSource={(source, trigger) => {
+              sourceTrigger.current = trigger
+              setPreview({ id: source.document_id, page: source.page ? String(source.page) : null })
+            }} />)}</div>}
         <div ref={end} />
       </div>
       <div className="chat-bottom">
@@ -248,6 +255,12 @@ export function Chat({ initialId }: { initialId: string | null }) {
         </form>
       </div>
     </section>
+    {preview && <DocumentModal key={preview.id} id={preview.id} page={preview.page}
+      onOpenDocument={(id, page) => setPreview({ id, page })}
+      onClose={() => {
+        setPreview(undefined)
+        window.requestAnimationFrame(() => sourceTrigger.current?.focus({ preventScroll: true }))
+      }} />}
     <Modal open={confirm} onClose={() => setConfirm(false)} title="Unterhaltung löschen?" description="Die Nachrichten und Quellenverweise werden endgültig gelöscht.">
       <div className="modal-footer"><Button variant="secondary" onClick={() => setConfirm(false)}>Abbrechen</Button>
         <Button variant="danger" onClick={deleteConversation}>Löschen</Button></div>

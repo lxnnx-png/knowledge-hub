@@ -299,7 +299,7 @@ fieldset .checkbox { margin-top: 10px; }
 .citation { background: var(--accent-soft); color: var(--accent-ink); border-radius: 4px; padding-inline: 4px; font-size: 11px; font-weight: 740; }
 .sources { display: grid; gap: 5px; font-size: 11px; }
 .sources > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
-.source-card { display: flex; align-items: center; gap: 7px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; }
+.source-card { text-align: left; display: flex; align-items: center; gap: 7px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; }
 .source-card:hover { background: var(--soft); }
 .source-number { width: 22px; height: 22px; flex: 0 0 22px; display: grid; place-items: center; color: var(--accent-ink); background: var(--accent-soft); border-radius: 6px; }
 .source-content { flex: 1; min-width: 0; }
