@@ -20,6 +20,7 @@ DATA = Path(os.environ.get("KH_DATA_ROOT", "/data"))
 FILES = DATA / "files"
 MODEL = "intfloat/multilingual-e5-small"
 MODEL_PATH = DATA / "models" / "e5-small"
+RERANKER_PATH = DATA / "models" / "mmarco-minilm"
 COLLECTION = "multilingual_e5_small_v1"
 DGX_MODEL = "bge-m3"
 DGX_COLLECTION = "bge_m3_v1"
@@ -31,6 +32,7 @@ EXTENSIONS = {"pdf", "eml", "msg", "docx", "xlsx", "csv", "txt", "md", "markdown
 DEFAULTS = {
     "provider": "openai", "address": "", "port": None, "model": "", "api_key": "",
     "embedding_model": MODEL, "embedding_address": "", "neighbor_chunks": True, "chunk_size": 500, "overlap": 80, "results": 6,
+    "search_mode": "legacy", "search_embedding": "all", "reranking": False,
     "recency": 30, "ocr_enabled": True, "ocr_languages": "deu+eng", "ocr_dpi": 230,
     "system_prompt": "Antworte auf Deutsch, sofern die Frage keine andere Sprache vorgibt. "
     "Nutze die bereitgestellten Quellen und erfinde weder Fakten noch Quellen. Bevorzuge aktuelle "

@@ -20,9 +20,9 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, model_validator
 from starlette.middleware.sessions import SessionMiddleware
 
-from core import COLLECTION, DGX_COLLECTION, DGX_MODEL, DEFAULTS, FILES, MAX_FILE, MODEL, MODEL_PATH, db, initialize, log, qdrant, saved_bytes, settings, storage_usage
+from core import COLLECTION, DGX_COLLECTION, DGX_MODEL, DEFAULTS, FILES, MAX_FILE, MODEL, MODEL_PATH, RERANKER_PATH, db, initialize, log, qdrant, saved_bytes, settings, storage_usage
 from extract import validate
-from rag import address_parts, embedding_connection, fetch_context, list_models, remote_embeddings, response_tokens
+from rag import PUBLIC_PROVIDER, address_parts, embedding_connection, fetch_context, list_models, remote_embeddings, response_tokens
 
 STATIC = Path(os.environ.get("KH_STATIC_ROOT", str(Path(__file__).parent / "static")))
 PASSWORD_SALT = bytes.fromhex(os.environ["SESSION_SECRET"])
@@ -363,13 +363,16 @@ def delete_documents(selection: DocumentSelection):
 
 
 class Configuration(BaseModel):
-    provider: str = Field(pattern=r"^(openai|ollama)$")
+    provider: str = Field(pattern=r"^(openai|openai_public|ollama)$")
     address: str = Field(max_length=350)
     port: int | None = Field(default=None, ge=1, le=65535)
     model: str = Field(max_length=200)
     api_key: str | None = Field(default=None, max_length=2000)
     embedding_model: str = MODEL
     embedding_address: str = Field(default="", max_length=350)
+    search_mode: str = Field(default="legacy", pattern=r"^(legacy|fulltext|vector|hybrid)$")
+    search_embedding: str = Field(default="all", pattern=r"^(all|e5|bge)$")
+    reranking: bool = False
     neighbor_chunks: bool = True
     chunk_size: int = Field(ge=100, le=500)
     overlap: int = Field(ge=0, le=250)
@@ -383,6 +386,7 @@ class Configuration(BaseModel):
 
 def public_config(config):
     return {key: value for key, value in config.items() if key != "api_key"} | {
+        "reranker_installed": (RERANKER_PATH / "model.safetensors").is_file() and (RERANKER_PATH / "tokenizer.json").is_file(),
         "has_api_key": bool(config["api_key"]), "dgx_status": DGX_STATE["status"],
     }
 
@@ -412,9 +416,13 @@ def put_settings(item: Configuration):
         if any(previous[key] != incoming[key] for key in ("embedding_model", "embedding_address")):
             check_embedding(incoming)
     with db() as conn:
-        old = settings(conn)
+        old = DEFAULTS | conn.execute("SELECT data FROM settings WHERE id=1 FOR UPDATE").fetchone()["data"]
+        target_changed = any(old[field] != incoming[field] for field in ("provider", "address", "port"))
         if incoming["api_key"] is None:
-            incoming["api_key"] = old["api_key"]
+            incoming["api_key"] = (
+                "" if target_changed and PUBLIC_PROVIDER in (old["provider"], incoming["provider"])
+                else old["api_key"]
+            )
         if any(old[key] != incoming[key] for key in ("provider", "address", "port", "api_key", "model")):
             DGX_STATE.update(status="unchecked", at=None)
         conn.execute("UPDATE settings SET data=%s WHERE id=1", (Jsonb(incoming),))
@@ -541,7 +549,9 @@ def answer(conversation_id: UUID, item: Question):
     with db() as conn:
         config = settings(conn)
         if not config["address"] or not config["model"]:
-            raise HTTPException(409, "Konfiguriere zuerst die DGX-Adresse und ein Modell in den Einstellungen.")
+            raise HTTPException(409, "Konfiguriere zuerst die API-Adresse und ein Chatmodell in den Einstellungen.")
+        if config["provider"] == PUBLIC_PROVIDER and not config["api_key"]:
+            raise HTTPException(409, "Hinterlege den API-Schlüssel des öffentlichen Chatdienstes.")
         if not conn.execute("SELECT 1 FROM conversations WHERE id=%s", (conversation_id,)).fetchone():
             raise HTTPException(404, "Unterhaltung nicht gefunden.")
 
@@ -601,7 +611,7 @@ def answer(conversation_id: UUID, item: Question):
             if context:
                 record_dgx("unreachable")
             yield event("error", {"message": "Die Antwort konnte nicht vollständig geladen werden. "
-                                                  "Prüfe die DGX-Einstellungen und den lokalen Dienst.", "saved": sent})
+                                                  "Prüfe die Einstellungen und die Erreichbarkeit des Chatdienstes.", "saved": sent})
         except Exception as exc:
             log.error("Chatfehler: %s", type(exc).__name__)
             yield event("error", {"message": "Die Antwort konnte nicht erstellt werden. "

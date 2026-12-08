@@ -27,10 +27,13 @@ export function SettingsPage() {
 
   const update = <K extends keyof Configuration,>(field: K, value: Configuration[K]) =>
     setConfig(current => current ? { ...current, [field]: value } : current)
-  const connectionChanged = !!saved && (['address', 'provider', 'port'] as const).some(field => config[field] !== saved[field]) || !!key || clearKey
+  const publicApi = config.provider === 'openai_public'
+  const targetChanged = !!saved && (['address', 'provider', 'port'] as const).some(field => config[field] !== saved[field])
+  const hasKey = config.has_api_key && !(targetChanged && (publicApi || saved?.provider === 'openai_public'))
+  const connectionChanged = targetChanged || !!key || clearKey
 
   async function save(values: Configuration) {
-    const stored = await api<Configuration>('/settings', 'PUT', { ...values, api_key: clearKey ? '' : key || null })
+    const stored = await api<Configuration>('/settings', 'PUT', { ...values, api_key: hasKey && clearKey ? '' : key.trim() || null })
     setSaved(stored); setConfig(stored); setKey(''); setClearKey(false)
     return stored
   }
@@ -49,7 +52,7 @@ export function SettingsPage() {
     try {
       const current = await save(config)
       setNotice('Einstellungen gespeichert.')
-      if (current.address && connectionChanged) {
+      if (current.address && connectionChanged && (current.provider !== 'openai_public' || current.has_api_key)) {
         setModels([])
         try {
           const count = await discover()
@@ -101,32 +104,42 @@ export function SettingsPage() {
   }
 
   return <form className="page-stack settings-page" onSubmit={submit}>
-    <Heading title="Einstellungen" description="Konfiguriere die lokale DGX-Verbindung, die Suche und die Texterkennung."
+    <Heading title="Einstellungen" description="Konfiguriere das Chatmodell, die Suche und die Texterkennung."
       actions={<Button type="submit" busy={busy === 'save'} disabled={!!busy && busy !== 'save'}><Save size={16} />Speichern</Button>} />
     {error && <Notice>{error}</Notice>}{notice && <Notice tone="success">{notice}</Notice>}
     <fieldset disabled={!!busy} className="settings-grid">
       <section className="card section-card settings-wide">
-        <header className="section-label"><Network size={20} /><div><h2>DGX Spark</h2><p>Lokales Sprachmodell für den KI-Chat</p></div>
+        <header className="section-label"><Network size={20} /><div><h2>Chatmodell</h2><p>Lokaler Modellserver oder öffentlicher API-Anbieter</p></div>
           <Badge tone={config.dgx_status === 'reachable' ? 'good' : config.dgx_status === 'unreachable' ? 'bad' : 'neutral'}>
             {saved?.address ? connectionLabels[config.dgx_status] ?? 'Ungeprüft' : 'Nicht konfiguriert'}</Badge>
         </header>
         <div className="form-grid">
-          <Field label="API-Provider"><select value={config.provider} onChange={event => update('provider', event.target.value as Configuration['provider'])}>
-            <option value="openai">OpenAI-kompatibel</option><option value="ollama">Ollama</option></select></Field>
-          <Field label="API-Adresse" hint="Private IP oder lokaler Hostname, optional mit Protokoll und Pfad.">
-            <input value={config.address} maxLength={350} placeholder="http://192.168.1.50" onChange={event => update('address', event.target.value)} /></Field>
+          <Field label="API-Provider"><select value={config.provider} onChange={event => {
+            const provider = event.target.value as Configuration['provider']
+            if (publicApi || provider === 'openai_public') {
+              setConfig({ ...config, provider, address: '', port: null, model: '' })
+              setModels([]); setKey(''); setClearKey(false)
+            } else {
+              update('provider', provider)
+            }
+          }}>
+            <option value="openai">OpenAI-kompatibel (lokal)</option>
+            <option value="openai_public">OpenAI-kompatibel (öffentlich)</option><option value="ollama">Ollama</option></select></Field>
+          <Field label="API-Adresse" hint={publicApi ? "HTTPS-Basisadresse inklusive des vom Anbieter vorgegebenen API-Pfads." : "Private IP oder lokaler Hostname, optional mit Protokoll und Pfad."}>
+            <input value={config.address} maxLength={350} placeholder={publicApi ? "https://api.deepseek.com" : "http://192.168.1.50"} onChange={event => update('address', event.target.value)} /></Field>
           <Field label="API-Port" hint="Optional, wenn der Port bereits in der API-Adresse steht.">
-            <input type="number" min={1} max={65535} value={config.port ?? ''} placeholder={config.provider === 'ollama' ? '11434' : '8000'}
+            <input type="number" min={1} max={65535} value={config.port ?? ''} placeholder={publicApi ? '443' : config.provider === 'ollama' ? '11434' : '8000'}
               onChange={event => update('port', event.target.value ? Number(event.target.value) : null)} /></Field>
           <Field label="Modellname"><input value={config.model} maxLength={200} list="available-models" placeholder="Modellname eingeben oder auswählen"
             onChange={event => update('model', event.target.value)} /><datalist id="available-models">{models.map(model => <option key={model} value={model} />)}</datalist></Field>
           {models.length > 0 && <Field label="Verfügbare Modelle"><select value={models.includes(config.model) ? config.model : ''} onChange={event => update('model', event.target.value)}>
             <option value="">Modell auswählen</option>{models.map(model => <option key={model}>{model}</option>)}</select></Field>}
-          <Field label="API-Key" hint={config.has_api_key ? 'Ein Schlüssel ist serverseitig hinterlegt.' : 'Optional, wenn der lokale Dienst einen Schlüssel verlangt.'}>
-            <input type="password" maxLength={2000} autoComplete="new-password" value={key} disabled={clearKey}
-              placeholder={config.has_api_key ? 'Neuen Schlüssel eingeben' : 'API-Key eingeben'} onChange={event => setKey(event.target.value)} /></Field>
+          <Field label="API-Key" hint={hasKey ? 'Ein Schlüssel ist für diese Verbindung hinterlegt.' : publicApi ? 'Erforderlich. Verwende den Schlüssel dieses Anbieters.' : 'Optional, wenn der lokale Dienst einen Schlüssel verlangt.'}>
+            <input type="password" maxLength={2000} autoComplete="new-password" value={key} disabled={hasKey && clearKey}
+              placeholder={hasKey ? 'Neuen Schlüssel eingeben' : 'API-Key eingeben'} onChange={event => setKey(event.target.value)} /></Field>
         </div>
-        {config.has_api_key && <label className="checkbox"><input type="checkbox" checked={clearKey} onChange={event => setClearKey(event.target.checked)} />Gespeicherten Schlüssel entfernen</label>}
+        {publicApi && <p className="muted">Chatfragen, der jüngste Gesprächsverlauf und passende Dokumentauszüge gehen an den eingestellten Anbieter.</p>}
+        {hasKey && <label className="checkbox"><input type="checkbox" checked={clearKey} onChange={event => setClearKey(event.target.checked)} />Gespeicherten Schlüssel entfernen</label>}
         <div className="detail-actions"><Button type="button" variant="secondary" disabled={!config.address} busy={busy === 'models'} onClick={() => check('models')}>
           <Search size={16} />Modelle abrufen</Button>
           <Button type="button" variant="secondary" disabled={!config.address} busy={busy === 'test'} onClick={() => check('test')}>
@@ -156,9 +169,28 @@ export function SettingsPage() {
         </div>
         <Field label={`Aktualität ${config.recency} % · Relevanz ${100 - config.recency} %`}>
           <input type="range" min={0} max={100} value={config.recency} onChange={event => update('recency', Number(event.target.value))} /></Field>
+        <div className="form-grid">
+          <Field label="Suchmethode"><select value={config.search_mode}
+            onChange={event => update('search_mode', event.target.value as Configuration['search_mode'])}>
+            <option value="legacy">Bisherige Suche (Standard)</option>
+            <option value="fulltext">Volltextsuche</option>
+            <option value="vector">Vektorsuche</option>
+            <option value="hybrid">Hybride Suche mit Rangfusion</option>
+          </select></Field>
+          <Field label="Vektorsuche in" hint="Diese Auswahl ändert vorhandene Vektoren nicht.">
+            <select value={config.search_embedding} disabled={config.search_mode === 'fulltext'}
+              onChange={event => update('search_embedding', event.target.value as Configuration['search_embedding'])}>
+              <option value="all">Allen vorhandenen Modellindizes</option>
+              <option value="e5">E5 Small</option>
+              <option value="bge">BGE-M3</option>
+            </select></Field>
+        </div>
+        <label className="checkbox"><input type="checkbox" checked={config.reranking}
+          onChange={event => update('reranking', event.target.checked)} />Reranking mit multilingualem MiniLM aktivieren</label>
+        {config.reranking && !config.reranker_installed && <Notice tone="info">Das Reranking-Modell fehlt. Die Suche verwendet bis zur Installation ihre ursprüngliche Reihenfolge.</Notice>}
         <label className="checkbox"><input type="checkbox" checked={config.neighbor_chunks}
           onChange={event => update('neighbor_chunks', event.target.checked)} />Benachbarte Textabschnitte als Kontext mitliefern</label>
-        <p className="muted">Gespeicherte Einstellungen gelten für neue Importe und Neuindexierungen.</p>
+        <p className="muted">Das Embedding-Modell und die Chunk-Größe gelten für neue Importe und Neuindexierungen. Änderungen am Suchmodus und Reranking greifen beim nächsten Chat.</p>
         <Button type="button" variant="secondary" busy={busy === 'reindex'} disabled={!!saved && (
           config.embedding_model !== saved.embedding_model || config.embedding_address !== saved.embedding_address ||
           config.chunk_size !== saved.chunk_size || config.overlap !== saved.overlap ||

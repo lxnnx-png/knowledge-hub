@@ -36,7 +36,7 @@ export function Overview() {
     { icon: Database, name: 'PostgreSQL', description: 'Dokumente und Chatverläufe', status: stats?.postgres ? 'Verfügbar' : 'Nicht erreichbar', tone: stats?.postgres ? 'good' : 'bad' },
     { icon: Layers3, name: 'Qdrant', description: 'Semantische Suche', status: stats?.qdrant ? 'Verfügbar' : 'Nicht erreichbar', tone: stats?.qdrant ? 'good' : 'bad' },
     { icon: Cpu, name: 'Embedding-Modell', description: stats?.embedding_model === 'bge-m3' ? 'BGE-M3 auf DGX Spark' : 'Multilingual E5 Small', status: stats?.embedding ? (stats.embedding_model === 'bge-m3' ? 'Konfiguriert' : 'Installiert') : 'Fehlt', tone: stats?.embedding ? 'good' : 'bad' },
-    { icon: Network, name: 'DGX Spark', description: 'Lokales Sprachmodell', status: ({
+    { icon: Network, name: 'Chatmodell', description: 'Modellverbindung', status: ({
       unconfigured: 'Nicht konfiguriert', unchecked: 'Ungeprüft', reachable: 'Erreichbar', unreachable: 'Nicht erreichbar',
     } as Record<string, string>)[stats?.dgx ?? 'unchecked'],
       tone: stats?.dgx === 'reachable' ? 'good' : stats?.dgx === 'unreachable' ? 'bad' : 'neutral' },
