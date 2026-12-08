@@ -1,0 +1,125 @@
+# Knowledge Hub
+
+Knowledge Hub ist eine Wissensdatenbank für eigene Dokumente und E-Mails. Du kannst Dateien importieren, ihren Text durchsuchen und einem KI-Chat Fragen dazu stellen. Der Chat zeigt die verwendeten Quellen an. Die Suche und die Dokumentbibliothek funktionieren auch ohne eingerichteten Chatdienst.
+
+## Was der Hub kann
+
+- **Dokumente importieren und verwalten.** Unterstützt werden PDFs, Word- und Excel-Dateien, CSV, Text, Markdown, HTML, E-Mails und gängige Bildformate. Kategorien, Tags, Gültigkeitsdaten und Versionen helfen bei der Organisation.
+- **Scans lesen.** Tesseract erkennt standardmäßig Deutsch und Englisch gemeinsam. Bei PDFs mit Textebene berücksichtigt der Hub die Position der Textblöcke und liest mehrspaltige Inhalte möglichst in ihrer Lesereihenfolge. Umgebrochene Zeilen und typische Worttrennungen werden beim Import bereinigt.
+- **Nach Bedeutung und Wörtern suchen.** Der Hub speichert Textabschnitte bevorzugt entlang von Absatzgrenzen. Er verbindet die Suche nach ähnlichen Inhalten mit der Volltextsuche. Bei Bedarf bekommt der Chat benachbarte Abschnitte als zusätzlichen Kontext.
+- **Mehrere Dokumente gemeinsam löschen.** Markiere Einträge in der Wissensdatenbank und klicke auf **Auswahl löschen**. Das Kästchen im Tabellenkopf wählt die verfügbaren Einträge auf der aktuellen Seite aus. Beim Blättern bleibt die Auswahl erhalten. Nach der Bestätigung entfernt der Importdienst auch zugehörige Anhänge, Originaldateien und Sucheinträge.
+
+## Schnellstart auf Linux
+
+### 1. Voraussetzungen prüfen
+
+Du brauchst einen Linux-Rechner, Git, Docker Engine mit Docker Compose v2 sowie Bash, OpenSSL und die Werkzeuge `ip` und `ss`. Dein Konto muss Docker ausführen dürfen. Für den ersten Start braucht Docker Internetzugang, um Container, Bibliotheken und das lokale E5-Modell herunterzuladen. Eine GPU ist für den Standardbetrieb optional. [Docker Compose installieren](https://docs.docker.com/compose/install/)
+
+```bash
+git --version
+docker compose version
+docker info
+```
+
+### 2. Projekt laden und starten
+
+```bash
+git clone https://github.com/lxnnx-png/knowledge-hub.git
+cd knowledge-hub
+bash install.sh
+```
+
+Das Skript erzeugt die Datei `.env` mit zufälligen Zugangsdaten, baut die Anwendung, lädt das E5-Modell und startet die Container. Beim ersten Mal können die Downloads einige Zeit dauern.
+
+### 3. Anmelden
+
+Öffne im Browser auf dem Docker-Rechner [http://127.0.0.1:8787](http://127.0.0.1:8787). Der Benutzername lautet `admin`. Das Kennwort findest du mit diesem Befehl im Projektordner.
+
+```bash
+sed -n 's/^ADMIN_PASSWORD=//p' .env
+```
+
+Wenn Docker auf einem anderen Rechner läuft, kannst du den Hub über einen SSH-Tunnel öffnen. Ersetze den Benutzernamen und den Servernamen durch deine eigenen Werte und lass das Terminal offen.
+
+```bash
+ssh -N -L 8787:127.0.0.1:8787 BENUTZER@DEIN-SERVER
+```
+
+Öffne danach dieselbe Adresse in deinem lokalen Browser. Für dauerhaften Zugriff lässt sich der Hub hinter einem privaten HTTPS-Reverse-Proxy betreiben. Setze dort `COOKIE_SECURE=1` für die Sitzungscookies.
+
+### 4. Erstes Dokument ausprobieren
+
+1. Gehe zu **Import** und lade eine kurze PDF- oder Textdatei hoch.
+2. Öffne die **Wissensdatenbank** und warte auf den Status **Indexiert**.
+3. Öffne den Eintrag und prüfe die Textvorschau. Suche anschließend nach einer Formulierung, die im Dokument vorkommt.
+4. Wenn ein Sprachmodell verbunden ist, stelle im **KI-Chat** eine Frage zu dem Dokument und öffne eine der angegebenen Quellen.
+
+## Ein Sprachmodell für den Chat verbinden
+
+Öffne **Einstellungen → DGX Spark**. Du kannst einen DGX Spark oder einen anderen erreichbaren Modellserver in deinem privaten Netz nutzen.
+
+1. Wähle **OpenAI-kompatibel**, etwa für SGLang oder vLLM, oder **Ollama**.
+2. Trage Adresse und Port des Modellservers ein. Beispiele sind `http://192.168.1.50:8000/v1` und `http://192.168.1.50:11434`. Verwende die private Adresse deines Servers. `127.0.0.1` würde aus dem Docker-Container auf den Container selbst zeigen.
+3. Trage bei Bedarf den API-Schlüssel ein. Speichere die Einstellungen, rufe die verfügbare Modellliste ab und speichere die Auswahl des Chatmodells.
+4. Verwende **Verbindung testen** und probiere anschließend eine Frage im Chat aus.
+
+## Optional mit BGE-M3 auf einem DGX Spark indexieren
+
+Ein **Embedding-Modell** wandelt einen Text in eine Zahlenliste um. Ähnlich gemeinte Texte lassen sich dadurch auch dann finden, wenn sie unterschiedliche Wörter benutzen. Standardmäßig erledigt E5 Small das auf der CPU des Hub-Servers. BGE-M3 kann diese Aufgabe auf einem GPU-Rechner übernehmen. Wie schnell die Indexierung wird, hängt auch von Dateityp, OCR, Netzwerk und GPU-Auslastung ab.
+
+### Auf dem DGX Spark
+
+Auf dem DGX müssen Docker Compose mit GPU-Unterstützung und die NVIDIA Container Toolkit eingerichtet sein. Das Beispiel startet Ollama in einem eigenen Container. Die Modelldateien liegen in einem Docker-Volume. Ein vorhandener Qwen- oder SGLang-Container kann daneben weiterlaufen. [Ollama mit Docker](https://docs.ollama.com/docker)
+
+Klone dieses Repository auch auf dem DGX und wechsle dort in den Projektordner. Setze `DGX_BIND_ADDRESS` auf die private IP-Adresse des **DGX**, etwa seine Tailscale-Adresse. Verwende einen Endpunkt, den du nur für berechtigte Geräte erreichbar machst. Der Ollama-Beispieldienst bringt keine eigene Anmeldung mit.
+
+```bash
+export DGX_BIND_ADDRESS=192.168.1.50
+docker compose -f dgx/compose.yaml up -d
+docker compose -f dgx/compose.yaml exec embeddings ollama pull bge-m3
+docker compose -f dgx/compose.yaml ps
+```
+
+Der Port `11434` muss auf dieser Adresse frei und vom Hub erreichbar sein. Falls bereits ein erreichbarer Ollama-Dienst vorhanden ist, reicht es, dort `ollama pull bge-m3` auszuführen.
+
+### Im Knowledge Hub
+
+1. Wähle unter **Einstellungen → Embeddings und Suche** das Modell **BGE-M3** und trage die Ollama-Adresse ein, etwa `http://192.168.1.50:11434`.
+2. Klicke **Embeddings testen**. Der Test erzeugt zwei Beispiel-Embeddings und prüft, ob sie je 1.024 Werte enthalten.
+3. Speichere die Einstellungen. Neue Importe nutzen anschließend das neue Modell.
+4. Wenn du auch den Bestand neu verarbeiten möchtest, klicke **Alle Dokumente neu indexieren**. Während der Verarbeitung können die betroffenen Dokumente vorübergehend aus der Suche ausgeblendet sein. Einzelne Dokumente lassen sich über ihre Detailansicht neu indexieren.
+
+E5 Small und BGE-M3 haben getrennte Vektorsammlungen in Qdrant. Suchtreffer können aus beiden Sammlungen stammen. Ist der DGX vorübergehend offline, bleiben für bereits mit BGE-M3 indexierte Dokumente Volltexttreffer verfügbar. Die im Chat ausgewählten Textabschnitte gehen an den eingestellten Chatdienst. Bei BGE-M3 erhält Ollama zusätzlich die Texte zur Indexierung und die Suchanfragen.
+
+## Betrieb und Fehlersuche
+
+Führe diese Befehle im Hub-Projektordner aus.
+
+| Aufgabe | Befehl |
+| --- | --- |
+| Status der Container prüfen | `docker compose ps` |
+| Protokolle von Website und Importdienst lesen | `docker compose logs --tail=80 web worker` |
+| Installierte OCR-Sprachen anzeigen | `docker compose exec worker tesseract --list-langs` |
+| Hub stoppen | `docker compose stop` |
+| Hub wieder starten | `docker compose up -d` |
+| Nach einem Quellcode-Update neu bauen | `docker compose build web && docker compose up -d --no-deps web worker` |
+
+- **Import bleibt hängen.** Prüfe zuerst den Status in der Wissensdatenbank und dann das Protokoll des Workers.
+- **Ein Scan liefert keinen Text.** Prüfe in den Einstellungen, ob OCR aktiv ist und Deutsch sowie Englisch ausgewählt sind. Die Ausgabe von `tesseract --list-langs` sollte `deu` und `eng` enthalten.
+- **BGE-M3 lässt sich nicht testen.** Prüfe, ob der Ollama-Container läuft, das Modell geladen wurde und der Hub die private IP samt Port erreichen kann. Die Chat-API und die Embedding-API können auf unterschiedlichen Ports laufen.
+- **Die Website ist nur lokal erreichbar.** Das ist die Voreinstellung. Für den Zugriff von einem anderen Rechner verwende den SSH-Tunnel aus dem Schnellstart.
+
+## Wie die Teile zusammenarbeiten
+
+| Bestandteil | Aufgabe |
+| --- | --- |
+| Weboberfläche und FastAPI | Anmeldung, Bibliothek, Einstellungen und Chat |
+| Import-Worker | Liest Dateien, führt OCR aus, teilt Texte auf und erstellt Embeddings |
+| PostgreSQL | Speichert Einstellungen, Metadaten, Textabschnitte, Aufträge und Chats |
+| Qdrant | Speichert die Vektoren für die Suche nach ähnlichen Inhalten |
+| E5 Small oder Ollama mit BGE-M3 | Erzeugt die Vektoren |
+| Sprachmodell nach Wahl | Formuliert Chatantworten anhand der gefundenen Quellen |
+
+Die Originaldateien, Modelle und Datenbanken liegen in Docker-Volumes. PostgreSQL und Qdrant sind in der Compose-Konfiguration nur im internen Docker-Netz erreichbar. Sichere bei Bedarf die Datei `.env`, einen PostgreSQL-Dump, das Volume mit den Originaldateien und die Qdrant-Daten an einem geschützten Ort. `docker compose down -v` löscht die Compose-Volumes samt Daten.
+
+Im Quellcode liegen die API und der Import unter [backend/](backend/), die Oberfläche unter [frontend/](frontend/) und die DGX-Konfiguration unter [dgx/](dgx/). Für Windows gibt es ein [natives Installationsskript](windows/install-native.ps1), das separat bereitgestellte Laufzeitpakete und ein gebautes Frontend erwartet. Für den Einstieg ist der Linux-Compose-Weg oben vollständig beschrieben.
