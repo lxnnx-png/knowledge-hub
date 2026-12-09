@@ -24,11 +24,23 @@ sudo apt update
 sudo apt install -y git bash openssl iproute2 curl ca-certificates
 ```
 
+Docker über das offizielle Installationsskript installieren:
 ```bash
-git --version
-docker compose version
-docker info
+curl -fsSL https://get.docker.com -o get-docker.sh
+sudo sh get-docker.sh
 ```
+
+Docker aktivieren:
+```bash
+sudo systemctl enable --now docker
+```
+
+Optional Docker ohne sudo verwenden:
+```bash
+sudo usermod -aG docker "$USER"
+newgrp docker
+```
+
 
 ### 2. Projekt laden und starten
 
