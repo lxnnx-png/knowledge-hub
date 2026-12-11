@@ -18,11 +18,13 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, model_validator
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
-from core import COLLECTION, DGX_COLLECTION, DGX_MODEL, DEFAULTS, FILES, MAX_FILE, MODEL, MODEL_PATH, RERANKER_PATH, db, initialize, log, qdrant, saved_bytes, settings, storage_usage
+from core import COLLECTION, DGX_COLLECTION, DGX_MODEL, DEFAULTS, FILES, MAX_FILE, MODEL, MODEL_PATH, RERANKER_PATH, db, embed, initialize, log, qdrant, saved_bytes, settings, storage_usage
 from extract import validate
 from rag import PUBLIC_PROVIDER, address_parts, embedding_connection, fetch_context, list_models, remote_embeddings, response_tokens
+from release import installed_release
 
 STATIC = Path(os.environ.get("KH_STATIC_ROOT", str(Path(__file__).parent / "static")))
 PASSWORD_SALT = bytes.fromhex(os.environ["SESSION_SECRET"])
@@ -30,11 +32,17 @@ PASSWORD_HASH = hashlib.scrypt(os.environ["ADMIN_PASSWORD"].encode(), salt=PASSW
 attempts = defaultdict(deque)
 login_lock = Lock()
 DGX_STATE = {"status": "unchecked", "at": None}
+RELEASE_INFO = installed_release()
 
 
 @asynccontextmanager
 async def lifespan(_app):
     initialize()
+    if (MODEL_PATH / "model.safetensors").is_file() and (MODEL_PATH / "tokenizer.json").is_file():
+        try:
+            await run_in_threadpool(embed, ["Knowledge Hub"], "query: ")
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            log.warning("Das lokale Embedding-Modell konnte beim Start nicht geladen werden (%s).", type(exc).__name__)
     yield
 
 
@@ -388,6 +396,7 @@ def public_config(config):
     return {key: value for key, value in config.items() if key != "api_key"} | {
         "reranker_installed": (RERANKER_PATH / "model.safetensors").is_file() and (RERANKER_PATH / "tokenizer.json").is_file(),
         "has_api_key": bool(config["api_key"]), "dgx_status": DGX_STATE["status"],
+        "release": RELEASE_INFO,
     }
 
 

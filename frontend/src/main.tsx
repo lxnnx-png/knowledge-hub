@@ -3,7 +3,7 @@ import '@fontsource-variable/manrope'
 import './styles.css'
 import { useEffect, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowDownToLine, ArrowRight, BookOpen, Database, LayoutDashboard, LockKeyhole, LogOut, Menu, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Plus, Settings, ShieldCheck, Sun } from 'lucide-react'
+import { ArrowDownToLine, ArrowRight, BookOpen, Database, LayoutDashboard, LockKeyhole, LogOut, Menu, MessageSquare, Palette, PanelLeftClose, PanelLeftOpen, Plus, Settings, ShieldCheck } from 'lucide-react'
 import { api, explain, navigate, type Page } from './api'
 import { Brand, Button, Field, IconButton, Loading, Notice } from './ui'
 import { Overview } from './overview'
@@ -19,6 +19,19 @@ const navigation = [
   { id: 'chat', title: 'KI-Chat', icon: MessageSquare },
   { id: 'settings', title: 'Einstellungen', icon: Settings },
 ] as const
+
+type Theme = 'blue' | 'dark' | 'white'
+
+function savedTheme(): Theme {
+  const value = localStorage.getItem('kh-color-mode')
+  return value === 'white' || value === 'dark' ? value : 'blue'
+}
+
+function blueThemeTone() {
+  const previous = localStorage.getItem('kh-theme')
+  return previous === 'dark' || (previous !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+    ? 'blue-dark' : 'blue'
+}
 
 function currentRoute() {
   const [name, query] = location.hash.replace(/^#\/?/, '').split('?')
@@ -70,8 +83,8 @@ function App() {
   const [route, setRoute] = useState(currentRoute)
   const [mobile, setMobile] = useState(false)
   const [collapsed, setCollapsed] = useState(localStorage.getItem('kh-sidebar') === 'collapsed')
-  const [theme, setTheme] = useState(localStorage.getItem('kh-theme') ??
-    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
+  const [theme, setTheme] = useState(savedTheme)
+  const [blueTone] = useState(blueThemeTone)
   const [logoutError, setLogoutError] = useState('')
   useEffect(() => {
     api('/session').then(() => setSignedIn(true), () => setSignedIn(false))
@@ -82,17 +95,13 @@ function App() {
     return () => { window.removeEventListener('hashchange', hash); window.removeEventListener('kh-logout', logout) }
   }, [])
   useEffect(() => {
-    document.documentElement.dataset.theme = theme
-    localStorage.setItem('kh-theme', theme)
-  }, [theme])
+    document.documentElement.dataset.theme = theme === 'blue' ? blueTone : theme
+    localStorage.setItem('kh-color-mode', theme)
+  }, [blueTone, theme])
   useEffect(() => { localStorage.setItem('kh-sidebar', collapsed ? 'collapsed' : 'open') }, [collapsed])
   if (signedIn === null) return <div className="fullscreen-loading"><Loading /></div>
   if (!signedIn) return <Login onLogin={() => setSignedIn(true)} />
   const current = navigation.find(item => item.id === route.page)!
-  const themeToggle = <IconButton label={theme === 'dark' ? 'Helles Design' : 'Dunkles Design'}
-    onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
-    {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-  </IconButton>
   async function logout() {
     try {
       await api('/logout', 'POST')
@@ -121,7 +130,16 @@ function App() {
           onClick={() => setCollapsed(!collapsed)}>{collapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}</IconButton></div>
         <div className="mobile-toggle"><IconButton label="Navigation öffnen" onClick={() => setMobile(!mobile)}><Menu size={21} /></IconButton></div>
         <span className="topbar-divider" /><span className="crumb-home">Knowledge Hub</span><span className="crumb-slash">/</span><strong>{current.title}</strong>
-      </div><div className="topbar-actions">{themeToggle}<Button variant="secondary" className="header-import" onClick={() => navigate('import')}>
+      </div><div className="topbar-actions">
+        <label className="theme-picker" title="Farbschema">
+          <Palette size={15} aria-hidden="true" />
+          <select aria-label="Farbschema" value={theme} onChange={event => setTheme(event.target.value as Theme)}>
+            <option value="blue">Blau</option>
+            <option value="dark">Dunkel</option>
+            <option value="white">Weiß</option>
+          </select>
+        </label>
+        <Button variant="secondary" className="header-import" onClick={() => navigate('import')}>
         <Plus size={16} /><span>Importieren</span></Button></div></div>
       <main className={'main-content ' + (route.page === 'chat' ? 'chat-main' : '')}>
         {logoutError && <Notice>{logoutError}</Notice>}

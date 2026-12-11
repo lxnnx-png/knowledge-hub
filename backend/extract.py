@@ -6,6 +6,7 @@ import subprocess
 import warnings
 import zipfile
 from datetime import datetime
+from itertools import groupby
 from email import policy
 from email.parser import BytesParser
 from email.utils import parsedate_to_datetime
@@ -15,7 +16,7 @@ from bs4 import BeautifulSoup
 from charset_normalizer import from_bytes
 from PIL import Image, ImageOps
 
-from core import EXTENSIONS, MAX_FILE
+from core import EXTENSIONS, MAX_FILE, log
 
 MAX_PAGES = 400
 MAX_CHARS = 4_000_000
@@ -137,7 +138,7 @@ def ordered_blocks(blocks):
     return result
 
 
-def ruled_tables(page):
+def ruled_tables(page, format_table=None):
     drawings = page.get_drawings()
     if sum(item[0] in {"l", "re"} for drawing in drawings for item in drawing["items"]) < 3:
         return []
@@ -147,7 +148,8 @@ def ruled_tables(page):
             cells = [[" ".join((cell or "").split()) for cell in row] for row in table.extract()]
             if table.col_count < 2 or sum(sum(bool(cell) for cell in row) >= 2 for row in cells) < 2:
                 continue
-            body = "\n".join(" | ".join(row) for row in cells if any(row))
+            body = (format_table(cells) if format_table else
+                    "\n".join(" | ".join(row) for row in cells if any(row)))
             tables.append((*table.bbox, body))
     except (RuntimeError, ValueError):
         # Keep the original text flow when a PDF grid cannot be interpreted.
@@ -155,7 +157,7 @@ def ruled_tables(page):
     return tables
 
 
-def pdf_text(page):
+def pdf_text_blocks(page, tables=None):
     import pymupdf
     blocks = []
     raw_blocks = page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)["blocks"]
@@ -168,7 +170,8 @@ def pdf_text(page):
     # PyMuPDF returns unrotated coordinates, including on landscape slides.
     # Measure boxes along the dominant writing direction before finding columns.
     rotation = pymupdf.Matrix(dx, -dy, dy, dx, 0, 0)
-    tables = ruled_tables(page) if page.rotation == 0 and (dx, dy) == (1, 0) else []
+    if tables is None:
+        tables = ruled_tables(page) if page.rotation == 0 and (dx, dy) == (1, 0) else []
     table_boxes = [pymupdf.Rect(table[:4]) for table in tables]
     for block in raw_blocks:
         lines = []
@@ -194,7 +197,11 @@ def pdf_text(page):
             previous = box
         if lines:
             blocks.append(text_block(lines))
-    return layout_text("\n\n".join(block[4] for block in ordered_blocks(blocks + tables)))
+    return ordered_blocks(blocks + tables)
+
+
+def pdf_text(page):
+    return layout_text("\n\n".join(block[4] for block in pdf_text_blocks(page)))
 
 
 def text_block(lines, separator="\n"):
@@ -238,8 +245,120 @@ def ocr(png, settings, dpi=None):
     return "\n\n".join(block[4] for block in ordered_blocks(blocks))
 
 
+def legacy_pdf_page(page, settings):
+    import pymupdf
+
+    body = pdf_text(page)
+    visible = re.sub(r"\s", "", body)
+    letters = sum(char.isalnum() for char in visible)
+    broken = visible.count("\ufffd") > len(visible) * 0.15
+    if settings["ocr_enabled"] and (letters < 200 or broken):
+        images = page.get_image_info()
+        mostly_image = any(
+            (pymupdf.Rect(image["bbox"]) & page.rect).get_area() >= 0.5 * page.rect.get_area()
+            for image in images
+        )
+        needs_ocr = broken or letters < 8 or (images and letters < 45) or mostly_image
+        if needs_ocr and (images or visible or page.get_drawings()):
+            scale = min(settings["ocr_dpi"] / 72, 3500 / max(page.rect.width, page.rect.height, 1))
+            image = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+            recognized = layout_text(ocr(image.tobytes("png"), settings, max(1, round(scale * 72))))
+            if recognized and (sum(char.isalnum() for char in recognized) > letters or broken):
+                body = recognized
+    return clean(body)
+
+
+def aligned_tail(blocks):
+    rows = []
+    for block in sorted(blocks, key=lambda item: (item[1], item[0])):
+        if rows:
+            previous = rows[-1]
+            if ("\n" not in previous[4] and "\n" not in block[4] and abs(previous[3] - block[3]) <= 4
+                    and (previous[2] <= block[0] or block[2] <= previous[0])):
+                rows[-1] = text_block(sorted((previous, block), key=lambda item: item[0]), separator=" ")
+                continue
+        rows.append(block)
+    return rows
+
+
+def native_layout(page):
+    """Keep good native text and require repeated alignment for inferred table grids."""
+    from pdf_layout import PdfBlock
+
+    def format_table(cells):
+        headings = [value for value in cells[0] if value]
+        has_header = len(headings) >= 2 and all(
+            any(char.isalpha() for char in value) and not any(char.isdigit() for char in value) for value in headings
+        )
+        names, body = (cells[0], cells[1:]) if has_header else ([""] * len(cells[0]), cells)
+        rows = [tuple(f"{name or f'Spalte {col}'}: {value}"
+                      for col, (name, value) in enumerate(zip(names, row, strict=True), 1) if value) for row in body]
+        return PdfBlock("table", "", tuple(row for row in rows if row))
+
+    if page.rotation:
+        return None
+    words = page.get_text("words")
+    if not words or any("\ufffd" in word[4] for word in words):
+        return None
+    tables = ruled_tables(page, format_table)
+    if not tables:
+        try:
+            for table in page.find_tables(strategy="text", min_words_vertical=4, min_words_horizontal=2).tables:
+                if table.col_count < 3 or table.header.external:
+                    continue
+                cells = []
+                for row in table.rows:
+                    values = []
+                    for box in row.cells:
+                        matched = [word for word in words if box
+                                   and box[0] <= (word[0] + word[2]) / 2 <= box[2]
+                                   and box[1] <= (word[1] + word[3]) / 2 <= box[3]]
+                        values.append(" ".join(word[4] for word in sorted(matched, key=lambda word: (word[1], word[0]))))
+                    if any(values):
+                        cells.append(values)
+                if len(cells) < 4 or any(not name or len(name.split()) > 6 for name in cells[0]):
+                    continue
+                if sum(sum(any(char.isdigit() for char in cell) for cell in row) >= 2
+                       for row in cells[1:]) < 0.75 * (len(cells) - 1):
+                    continue
+                tables.append((*table.bbox, format_table(cells)))
+        except (RuntimeError, ValueError):
+            return None
+    if tables:
+        return [item if isinstance(item, PdfBlock) else PdfBlock("text", layout_text(item))
+                for *_, item in pdf_text_blocks(page, tables)]
+
+    if page.get_drawings() or page.get_image_info() or page.first_widget:
+        return None
+    blocks = pdf_text_blocks(page, [])
+    if len(blocks) <= 1 or max(block[0] for block in blocks) - min(block[0] for block in blocks) <= 14:
+        return [PdfBlock("text", layout_text(block[4])) for block in blocks]
+
+    # Regular columns can be recovered without reordering pairs of paragraphs across the gutter.
+    prose = [block for block in blocks if len(block[4].strip()) >= 24]
+    starts = sorted({round(block[0]) for block in prose})
+    for boundary in starts[1:]:
+        left = [block for block in prose if block[2] <= boundary - 20]
+        right = [block for block in prose if block[0] >= boundary - 1]
+        if len(left) < 2 or len(right) < 2:
+            continue
+        bottom = min(max(block[3] for block in side) for side in (left, right))
+        if max(min(block[1] for block in side) for side in (left, right)) < bottom:
+            columns = [block for block in blocks if block[1] < bottom]
+            tail = aligned_tail([block for block in blocks if block[1] >= bottom])
+            return [PdfBlock("text", layout_text(block[4])) for block in columns + tail]
+    return None
+
+
 def pdf_sections(raw, settings, progress):
     import pymupdf
+
+    from pdf_layout import analyze
+
+    mode = os.environ.get("KH_PDF_PARSER", "legacy")
+    use_layout = mode in {"docling", "docling-fast"}
+    structured = {}
+    metadata = {}
     with pymupdf.open(stream=raw, filetype="pdf") as pdf:
         if pdf.needs_pass:
             raise ValueError("Das PDF ist passwortgeschützt.")
@@ -247,27 +366,42 @@ def pdf_sections(raw, settings, progress):
             raise ValueError("Das PDF umfasst mehr als 400 Seiten.")
         date = pdf.metadata.get("creationDate", "")
         sections = []
-        for number, page in enumerate(pdf, 1):
-            body = pdf_text(page)
-            visible = re.sub(r"\s", "", body)
-            letters = sum(char.isalnum() for char in visible)
-            broken = visible.count("\ufffd") > len(visible) * 0.15
-            if settings["ocr_enabled"] and (letters < 200 or broken):
-                images = page.get_image_info()
-                mostly_image = any(
-                    (pymupdf.Rect(image["bbox"]) & page.rect).get_area() >= 0.5 * page.rect.get_area()
-                    for image in images
-                )
-                needs_ocr = broken or letters < 8 or (images and letters < 45) or mostly_image
-                if needs_ocr and (images or visible or page.get_drawings()):
-                    scale = min(settings["ocr_dpi"] / 72, 3500 / max(page.rect.width, page.rect.height, 1))
-                    image = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
-                    recognized = layout_text(ocr(image.tobytes("png"), settings, max(1, round(scale * 72))))
-                    if recognized and (sum(char.isalnum() for char in recognized) > letters or broken):
-                        body = recognized
-            sections.append((number, clean(body)))
-            progress(8 + 36 * number // max(1, len(pdf)))
-    metadata = {}
+        characters = 0
+        for start in range(1, len(pdf) + 1, 8):
+            end = min(start + 7, len(pdf))
+            blocks = {}
+            if use_layout:
+                layout_pages = []
+                scale = settings.get("ocr_dpi", 230) / 72 if settings["ocr_enabled"] else 1
+                for number in range(start, end + 1):
+                    page = pdf[number - 1]
+                    if items := native_layout(page):
+                        blocks[number] = items
+                    elif scale * max(page.rect.width, page.rect.height) <= 3500:
+                        layout_pages.append(number)
+                for _, group in groupby(enumerate(layout_pages), key=lambda pair: pair[1] - pair[0]):
+                    pages = [number for _, number in group]
+                    try:
+                        blocks.update(analyze(raw, pages[0], pages[-1], settings, fast=mode == "docling-fast"))
+                    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError) as exc:
+                        log.warning("PDF-Layoutanalyse fehlgeschlagen, Seiten %s–%s (%s).",
+                                    pages[0], pages[-1], type(exc).__name__)
+            for number in range(start, end + 1):
+                items = blocks.get(number, [])
+                body = "\n\n".join(filter(None, (item.display() for item in items)))
+                if body:
+                    structured[number] = items
+                else:
+                    body = legacy_pdf_page(pdf[number - 1], settings)
+                    if body and use_layout:
+                        log.info("PDF-Seite %s mit PyMuPDF/Tesseract gelesen.", number)
+                characters += len(body)
+                if characters > MAX_CHARS:
+                    raise ValueError("Das Dokument enthält mehr als vier Millionen Zeichen.")
+                sections.append((number, body))
+                progress(8 + 36 * number // max(1, len(pdf)))
+    if structured:
+        metadata["pdf_blocks"] = structured
     if date.startswith("D:"):
         try:
             metadata["document_date"] = datetime.strptime(date[2:10], "%Y%m%d").date()

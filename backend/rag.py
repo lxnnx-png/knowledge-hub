@@ -38,7 +38,7 @@ def address_parts(config):
     return parts, port
 
 
-def api_target(config, suffix, timeout=15):
+def api_target(config, suffix, timeout=15, *, connect_timeout=5):
     parts, port = address_parts(config)
     public = config["provider"] == PUBLIC_PROVIDER
     if public and not config["api_key"]:
@@ -70,7 +70,7 @@ def api_target(config, suffix, timeout=15):
     headers = {"Host": f"{original_host}:{port}"}
     if config["api_key"]:
         headers["Authorization"] = "Bearer " + config["api_key"]
-    client = httpx.Client(timeout=httpx.Timeout(timeout, connect=5), trust_env=False, headers=headers)
+    client = httpx.Client(timeout=httpx.Timeout(timeout, connect=connect_timeout), trust_env=False, headers=headers)
     return client, f"{parts.scheme}://{host}:{port}{base}/{suffix}", {"sni_hostname": parts.hostname}
 
 
@@ -99,9 +99,11 @@ def embedding_connection(config):
     return target
 
 
-def remote_embeddings(texts, config):
+def remote_embeddings(texts, config, *, quick=False):
     try:
-        client, url, extensions = api_target(embedding_connection(config), "embed", timeout=60)
+        client, url, extensions = api_target(
+            embedding_connection(config), "embed", timeout=2 if quick else 60, connect_timeout=1 if quick else 5,
+        )
         with client:
             response = client.post(url, extensions=extensions, json={
                 "model": DGX_MODEL, "input": texts, "truncate": False,
@@ -261,6 +263,7 @@ def fetch_context(question, config, document_ids, categories):
     size = int(config["results"])
     candidates = max(24, size * 5)
     mode = config.get("search_mode", "legacy")
+    lexical_fallback = mode in {"hybrid", "legacy"}
     selected = {"e5": COLLECTION, "bge": DGX_COLLECTION}.get(config.get("search_embedding"))
     conditions = ["status='ready'", "coalesce(valid_from, '-infinity'::date) <= current_date"]
     params = []
@@ -281,15 +284,18 @@ def fetch_context(question, config, document_ids, categories):
             return []
         sem = []
         semantic_ranks = {}
+        degraded_vectors = False
         for collection, group in groups.items():
             if mode == "fulltext" or (selected and collection != selected):
                 continue
             if collection == DGX_COLLECTION:
                 if not config["embedding_address"]:
+                    degraded_vectors = True
                     continue
                 try:
-                    query = remote_embeddings([question], config)[0]
+                    query = remote_embeddings([question], config, quick=lexical_fallback)[0]
                 except ValueError:
+                    degraded_vectors = True
                     log.warning("DGX-Embeddings nicht verfügbar. Verwende Volltexttreffer für BGE-M3-Dokumente.")
                     continue
             else:
@@ -298,16 +304,18 @@ def fetch_context(question, config, document_ids, categories):
                 points = qdrant("POST", f"/collections/{collection}/points/query", {
                     "query": query, "limit": candidates, "with_payload": False,
                     "filter": {"must": [{"key": "document_id", "match": {"any": [str(item) for item in group]}}]},
-                })["points"]
+                }, timeout=2 if lexical_fallback else 30)["points"]
             except httpx.HTTPError:
-                if mode != "hybrid":
+                if not lexical_fallback:
                     raise
+                degraded_vectors = True
                 log.warning("Vektorsuche nicht verfügbar. Verwende Volltexttreffer für %s.", collection)
                 continue
             sem.extend(points)
             semantic_ranks.update((str(item["id"]), rank) for rank, item in enumerate(points, 1))
 
-        lexical = lexical_candidates(conn, question, ids, candidates, mode == "legacy") if mode != "vector" else []
+        simple_lexical = mode == "legacy" and not degraded_vectors
+        lexical = lexical_candidates(conn, question, ids, candidates, simple_lexical) if mode != "vector" else []
         if mode == "hybrid":
             # Fuse ranks because cosine scores from different models are not calibrated.
             scores = {key: 61 / (60 + rank) / 2 for key, rank in semantic_ranks.items()}
@@ -319,9 +327,11 @@ def fetch_context(question, config, document_ids, categories):
             semantic = {str(item["id"]): max(0, min(1, (item["score"] + 1) / 2)) for item in sem}
             peak = max((item["score"] for item in lexical), default=1) or 1
             exact = {str(item["id"]): item["score"] / peak for item in lexical}
-            if mode == "legacy" and lexical:
-                scores = {key: 0.75 * semantic.get(key, 0) + 0.25 * exact.get(key, 0)
-                          for key in semantic.keys() | exact.keys()}
+            if mode == "legacy":
+                scores = semantic or exact
+                if semantic and exact:
+                    scores = {key: 0.75 * semantic.get(key, 0) + 0.25 * exact.get(key, 0)
+                              for key in semantic.keys() | exact.keys()}
             else:
                 scores = exact if mode == "fulltext" else semantic
         if not scores:

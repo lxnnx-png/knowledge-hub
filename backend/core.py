@@ -51,8 +51,8 @@ def settings(conn):
     return DEFAULTS | conn.execute("SELECT data FROM settings WHERE id=1").fetchone()["data"]
 
 
-def qdrant(method, path, payload=None):
-    with httpx.Client(timeout=30, trust_env=False) as client:
+def qdrant(method, path, payload=None, *, timeout=30):
+    with httpx.Client(timeout=timeout, trust_env=False) as client:
         response = client.request(method, QDRANT + path, json=payload)
     response.raise_for_status()
     return response.json()["result"]

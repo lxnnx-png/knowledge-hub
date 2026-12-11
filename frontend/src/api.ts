@@ -21,6 +21,7 @@ export type Source = {
 export type Message = { id: number | string; role: 'user' | 'assistant'; content: string; sources: Source[] }
 export type Conversation = { id: string; title: string; updated_at: string }
 export type Configuration = {
+  release: { version: string; updated_at: string }
   search_mode: 'legacy' | 'fulltext' | 'vector' | 'hybrid'
   search_embedding: 'all' | 'e5' | 'bge'
   reranking: boolean; reranker_installed: boolean

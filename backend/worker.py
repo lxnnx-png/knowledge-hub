@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 from core import (COLLECTION, DGX_COLLECTION, DGX_MODEL, FILES, chunks_for, db, embed, ensure_collection, initialize, log, qdrant,
                   remove_vectors, saved_bytes, settings, technical_error, tokenizer)
 from extract import extract, validate
+from pdf_layout import indexed_chunks
 from rag import remote_embeddings
 
 
@@ -22,7 +23,11 @@ def process(conn, job):
     sections, detected, attachments = extract(raw, job["filename"], config, progress,
                                               pasted_email=job["source"] == "E-Mail-Text")
     progress(46)
-    chunks = list(chunks_for(sections, config["chunk_size"], config["overlap"]))
+    pages = detected.pop("pdf_blocks", None)
+    if pages:
+        chunks = list(indexed_chunks(sections, pages, config["chunk_size"], config["overlap"]))
+    else:
+        chunks = list(chunks_for(sections, config["chunk_size"], config["overlap"]))
     if not chunks:
         raise ValueError("Der extrahierte Inhalt enthält keine indexierbaren Textabschnitte.")
     if len(chunks) > 16000:

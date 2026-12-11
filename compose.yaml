@@ -21,6 +21,8 @@ x-app: &app
     TOKENIZERS_PARALLELISM: "false"
     OMP_NUM_THREADS: "2"
     MKL_NUM_THREADS: "2"
+    KH_PDF_PARSER: ${KH_PDF_PARSER:-docling}
+    KH_DOCLING_MODELS: /opt/docling-models
   volumes:
     - files:/data/files
     - models:/data/models

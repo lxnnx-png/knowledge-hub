@@ -7,6 +7,11 @@ const connectionLabels: Record<string, string> = {
   unchecked: 'Ungeprüft', reachable: 'Erreichbar', unreachable: 'Nicht erreichbar',
 }
 
+const releaseDate = new Intl.DateTimeFormat('de-DE', {
+  day: '2-digit', month: '2-digit', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+})
+
 export function SettingsPage() {
   const [config, setConfig] = useState<Configuration>()
   const [saved, setSaved] = useState<Configuration>()
@@ -31,6 +36,7 @@ export function SettingsPage() {
   const targetChanged = !!saved && (['address', 'provider', 'port'] as const).some(field => config[field] !== saved[field])
   const hasKey = config.has_api_key && !(targetChanged && (publicApi || saved?.provider === 'openai_public'))
   const connectionChanged = targetChanged || !!key || clearKey
+  const { version, updated_at } = config.release
 
   async function save(values: Configuration) {
     const stored = await api<Configuration>('/settings', 'PUT', { ...values, api_key: hasKey && clearKey ? '' : key.trim() || null })
@@ -215,5 +221,8 @@ export function SettingsPage() {
     </fieldset>
     <div className="settings-footer"><span><ShieldCheck size={16} /> Alle Einstellungen bleiben lokal.</span>
       <Button type="submit" busy={busy === 'save'} disabled={!!busy && busy !== 'save'}><Settings2 size={16} />Einstellungen speichern</Button></div>
+    <p className="settings-version">
+      Version {version} · <time dateTime={updated_at}>{releaseDate.format(new Date(updated_at))}</time>
+    </p>
   </form>
 }
