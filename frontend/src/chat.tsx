@@ -81,10 +81,28 @@ export function Chat({ initialId }: { initialId: string | null }) {
   const [docSearch, setDocSearch] = useState('')
   const active = useRef<string | null>(null)
   const request = useRef<AbortController | null>(null)
-  const end = useRef<HTMLDivElement>(null)
+  const layout = useRef<HTMLDivElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const [showScroll, setShowScroll] = useState(false)
+
+  useEffect(() => {
+    const viewport = window.visualViewport
+    const element = layout.current
+    if (!viewport || !element) return
+
+    // Mobile browsers can shrink the visible viewport without resizing the layout viewport.
+    const resize = () => {
+      if (viewport.scale === 1) {
+        element.style.setProperty('--chat-viewport-height', Math.floor(viewport.height) + 'px')
+      } else {
+        element.style.removeProperty('--chat-viewport-height')
+      }
+    }
+    resize()
+    viewport.addEventListener('resize', resize)
+    return () => viewport.removeEventListener('resize', resize)
+  }, [])
 
   async function refreshList() { setConversations(await api<Conversation[]>('/conversations')) }
   useEffect(() => {
@@ -121,8 +139,12 @@ export function Chat({ initialId }: { initialId: string | null }) {
     }
     return () => controller.abort()
   }, [initialId])
+  function scrollToLatest() {
+    const transcript = scroll.current
+    if (transcript) transcript.scrollTop = transcript.scrollHeight
+  }
   useEffect(() => {
-    if (follow.current) end.current?.scrollIntoView({ block: 'end' })
+    if (follow.current) scrollToLatest()
   }, [messages])
 
   const publicApi = config?.provider === 'openai_public'
@@ -203,7 +225,7 @@ export function Chat({ initialId }: { initialId: string | null }) {
       await refreshList()
     } catch (problem) { setConfirm(false); setError(explain(problem)) }
   }
-  return <div className="card chat-layout">
+  return <div className="card chat-layout" ref={layout}>
     <aside className="chat-history">
       <Button variant="secondary" disabled={busy} onClick={() => navigate('chat')}><Plus size={17} />Neue Unterhaltung</Button>
       <div className="chat-list-label">Unterhaltungen</div>
@@ -239,24 +261,25 @@ export function Chat({ initialId }: { initialId: string | null }) {
               sourceTrigger.current = trigger
               setPreview({ id: source.document_id, page: source.page ? String(source.page) : null })
             }} />)}</div>}
-        <div ref={end} />
       </div>
-      <div className="chat-bottom">
-        {showScroll && <IconButton label="Zur letzten Antwort" onClick={() => { follow.current = true; end.current?.scrollIntoView({ block: 'end' }) }}><ArrowDown size={17} /></IconButton>}
+    </section>
+    <div className="chat-bottom">
+      {showScroll && <IconButton label="Zur letzten Antwort" onClick={() => { follow.current = true; scrollToLatest() }}><ArrowDown size={17} /></IconButton>}
+      <div className="chat-notices">
         {!loading && !ready && <Notice tone="info">Für KI-Antworten fehlt ein konfiguriertes Sprachmodell. <a href="#/settings">Zu den Einstellungen</a></Notice>}
         {ready && publicApi && <p className="muted">Chatfragen, Gesprächsverlauf und passende Dokumentauszüge werden an die öffentliche Modell-API gesendet.</p>}
         {ready && config?.dgx_status === 'unreachable' && <Notice tone="info">Die letzte Verbindung zum Chatdienst ist fehlgeschlagen. <a href="#/settings">Einstellungen öffnen</a></Notice>}
         {error && <Notice>{error} <a href="#/settings">Einstellungen öffnen</a></Notice>}
-        <form className="composer" onSubmit={send}>
-          <textarea aria-label="Frage eingeben" value={question} onChange={event => setQuestion(event.target.value)}
-            placeholder={ready ? 'Frage zu deinem Wissen stellen …' : 'Sprachmodell in den Einstellungen verbinden …'}
-            maxLength={8000} disabled={!ready || busy} rows={2}
-            onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} />
-          {busy ? <Button type="button" aria-label="Antwort stoppen" onClick={() => request.current?.abort()}><Square size={17} /></Button>
-            : <Button type="submit" aria-label="Frage senden" disabled={!ready || !question.trim()}><ArrowUp size={19} /></Button>}
-        </form>
       </div>
-    </section>
+      <form className="composer" onSubmit={send}>
+        <textarea aria-label="Frage eingeben" value={question} onChange={event => setQuestion(event.target.value)}
+          placeholder={ready ? 'Frage zu deinem Wissen stellen …' : 'Sprachmodell in den Einstellungen verbinden …'}
+          maxLength={8000} disabled={!ready || busy} rows={2}
+          onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} />
+        {busy ? <Button type="button" aria-label="Antwort stoppen" onClick={() => request.current?.abort()}><Square size={17} /></Button>
+          : <Button type="submit" aria-label="Frage senden" disabled={!ready || !question.trim()}><ArrowUp size={19} /></Button>}
+      </form>
+    </div>
     {preview && <DocumentModal key={preview.id} id={preview.id} page={preview.page}
       onOpenDocument={(id, page) => setPreview({ id, page })}
       onClose={() => {
