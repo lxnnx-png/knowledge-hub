@@ -44,14 +44,6 @@ Das Skript erstellt automatisch eine `.env` mit zufälligen Zugangsdaten, baut d
 
 **Standardmäßig ist die Weboberfläche nur auf dem Server selbst erreichbar:** `http://127.0.0.1:8787`.
 
-Für den Zugriff aus dem lokalen Netz kann bei der **Erstinstallation** stattdessen eine auf dem Server vorhandene LAN-IP angegeben werden:
-
-```bash
-bash install.sh 192.168.1.50 8787
-```
-
-Ersetze die IP durch die tatsächliche IP deines Servers. Bei einer bestehenden Installation wird die `.env` nicht überschrieben; dort muss `BIND_ADDRESS` angepasst und der Web-Container neu erstellt werden. Die Weboberfläche sollte nicht ohne geeignete Absicherung ins öffentliche Internet gestellt werden.
-
 ### 3. Anmelden
 
 - **Benutzername:** `admin`
@@ -74,6 +66,87 @@ Danach `http://127.0.0.1:8787` im lokalen Browser öffnen.
 Unter **Einstellungen → Chatmodell** einen OpenAI-kompatiblen Modellserver oder Ollama auswählen, Serveradresse und ggf. API-Schlüssel eintragen, Modell auswählen und Verbindung testen. Beispiel für einen lokalen OpenAI-kompatiblen Server: `http://192.168.1.50:8000/v1`.
 
 Bei externen Anbietern werden die Chatfrage und relevante Dokumentauszüge an deren API gesendet.
+
+## Netzwerkzugriff
+
+### Im lokalen Netzwerk (LAN)
+
+Ermittle die lokale IP-Adresse des Servers:
+
+```bash
+ip -br -4 addr
+```
+
+Bei einer Neuinstallation kannst du die LAN-IP direkt angeben:
+
+```bash
+bash install.sh 192.168.1.50 8787
+```
+
+Bei einer bestehenden Installation öffne im Projektordner die Datei `.env`:
+
+```bash
+nano .env
+```
+
+Passe die folgenden Einträge an (ersetze die Beispiel-IP durch deine Server-IP):
+
+```dotenv
+BIND_ADDRESS=192.168.1.50
+WEB_PORT=8787
+```
+
+Übernimm die Änderung:
+
+```bash
+docker compose up -d --no-deps --force-recreate web
+```
+
+Knowledge Hub ist nun unter `http://192.168.1.50:8787` von anderen Geräten im LAN erreichbar, sofern die Firewall den Zugriff erlaubt.
+
+### Über Tailscale (VPN)
+
+Installiere Tailscale auf dem Docker-Server, falls noch nicht vorhanden:
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up
+```
+
+Melde den Server und deine Client-Geräte im selben Tailnet an.
+
+**Empfohlen: Tailscale Serve mit HTTPS**
+
+Bei einer lokal gebundenen Installation (`BIND_ADDRESS=127.0.0.1`, `WEB_PORT=8787`) genügt:
+
+```bash
+sudo tailscale serve --bg http://127.0.0.1:8787
+tailscale serve status
+```
+
+Bei einer bereits im LAN erreichbaren Installation verwende stattdessen deren LAN-Adresse als Ziel, beispielsweise:
+
+```bash
+sudo tailscale serve --bg http://192.168.1.50:8787
+```
+
+Öffne auf einem verbundenen Client die ausgegebene HTTPS-Adresse (z. B. `https://knowledge-server.example.ts.net`). MagicDNS und HTTPS müssen für Serve im Tailnet verfügbar sein. Die Zugriffsregeln des Tailnets gelten weiterhin.
+
+Serve deaktivieren:
+
+```bash
+sudo tailscale serve reset
+```
+
+**Alternative: Direkter Zugriff über die Tailscale-IP**
+
+```bash
+tailscale ip -4
+```
+
+Trage die ausgegebene Tailscale-IP als `BIND_ADDRESS` in der `.env` ein und erstelle den Web-Container wie oben neu. Danach ist Knowledge Hub über `http://TAILSCALE-IP:8787` erreichbar, sofern die Zugriffsregeln und Firewall dies erlauben. Diese Variante ersetzt die bisherige LAN-Bindung; für LAN und Tailnet gleichzeitig empfiehlt sich LAN-Bindung mit Serve.
+
+Keine Router-Portfreigabe und kein Tailscale Funnel erforderlich. Knowledge Hub bleibt privat. Bei ausschließlichem HTTPS-Zugriff kann zusätzlich `COOKIE_SECURE=1` in der `.env` gesetzt werden; anschließend Web-Container neu erstellen.
 
 ## Aufbau
 
