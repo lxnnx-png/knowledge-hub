@@ -150,7 +150,9 @@ Keine Router-Portfreigabe und kein Tailscale Funnel erforderlich. Knowledge Hub 
 
 ## Aufbau
 
-<img width="1172" height="960" alt="Architektur des Knowledge Hub" src="https://github.com/user-attachments/assets/6da3c5fd-bba8-4677-90f0-9cd7cfd48340" />
+
+<img width="1172" height="960" alt="aufbau_knowledge-hub" src="https://github.com/user-attachments/assets/cb285706-9c2f-4748-88f5-363c7bcc027d" />
+
 
 | Komponente | Aufgabe |
 | --- | --- |
