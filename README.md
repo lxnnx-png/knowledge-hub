@@ -2,7 +2,7 @@
 
 Knowledge Hub ist eine selbst gehostete Wissensdatenbank für Dokumente und E-Mails. Dateien lassen sich importieren, per Volltext- und Vektorsuche durchsuchen und über einen KI-Chat mit Quellenangaben auswerten. PDFs und Scans werden inklusive OCR verarbeitet. Suche und Dokumentbibliothek funktionieren auch ohne verbundenes Sprachmodell.
 
-<img width="1917" height="961" alt="Knowledge Hub Weboberfläche" src="https://github.com/user-attachments/assets/b7654e51-bc0f-4261-b88c-b3e2a0f8b361" />
+<img width="1890" height="956" alt="image" src="https://github.com/user-attachments/assets/ee7d2988-1265-4e5d-a93d-7f8700b7db17" />
 
 ## Installation (Linux)
 
