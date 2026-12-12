@@ -178,10 +178,10 @@ export function SettingsPage() {
         <div className="form-grid">
           <Field label="Suchmethode"><select value={config.search_mode}
             onChange={event => update('search_mode', event.target.value as Configuration['search_mode'])}>
-            <option value="legacy">Bisherige Suche (Standard)</option>
+            <option value="hybrid">Hybride Suche mit Rangfusion (Standard)</option>
+            <option value="legacy">Bisherige Suche</option>
             <option value="fulltext">Volltextsuche</option>
             <option value="vector">Vektorsuche</option>
-            <option value="hybrid">Hybride Suche mit Rangfusion</option>
           </select></Field>
           <Field label="Vektorsuche in" hint="Diese Auswahl ändert vorhandene Vektoren nicht.">
             <select value={config.search_embedding} disabled={config.search_mode === 'fulltext'}

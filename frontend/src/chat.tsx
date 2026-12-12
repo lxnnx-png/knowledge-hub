@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowDown, ArrowUp, Check, Copy as CopyIcon, FileText, ListFilter, LoaderCircle, MessageSquare, Plus, Sparkles, Square, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Copy as CopyIcon, Ellipsis, FileText, FolderInput, ListFilter, LoaderCircle, PanelLeftOpen, Sparkles, Square, Trash2 } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { api, copyText, explain, formattedDate, navigate, responseError, type Configuration,
+import { api, copyText, explain, formattedDate, navigate, responseError, sourceLocation, type ChatFolder, type Configuration,
   type Conversation, type Doc, type Message, type Source } from './api'
 import { DocumentModal } from './library'
+import { FolderEditor, MoveConversation } from './chat-folders'
+import { ChatHistory, unfiled } from './chat-history'
+import { SourceButton } from './source-button'
 import { Button, Empty, IconButton, Loading, Modal, Notice } from './ui'
 
 function Copy({ text, title = 'Antwort kopieren' }: { text: string; title?: string }) {
@@ -36,9 +39,7 @@ function MessageBody({ message, typing, onSource }: {
       img: ({ alt }) => <span>{alt}</span>,
       a: ({ href, children }) => {
         const source = message.sources.find(item => href === '#quelle-' + item.number)
-        return source ? <button type="button" className="citation" aria-haspopup="dialog"
-          aria-label={'Quelle ' + source.number + ': ' + source.title}
-          onClick={event => onSource(source, event.currentTarget)}>{children}</button> : <span>{children}</span>
+        return source ? <SourceButton className="citation" source={source} onOpen={onSource}>{children}</SourceButton> : <span>{children}</span>
       },
       table: ({ children }) => <div className="table-scroll"><table>{children}</table></div>,
       pre: ({ children, node }) => {
@@ -48,11 +49,10 @@ function MessageBody({ message, typing, onSource }: {
       },
     }}>{markdown}</Markdown></div> : <p className="answer-loading">Suche nach passenden Quellen …</p>}
     {!!message.sources.length && <div className="sources"><strong>Quellen</strong><div>
-      {message.sources.map(source => <button type="button" className="source-card" key={source.number} aria-haspopup="dialog"
-        onClick={event => onSource(source, event.currentTarget)}>
+      {message.sources.map(source => <SourceButton className="source-card" key={source.number} source={source} onOpen={onSource}>
         <span className="source-number">{source.number}</span><span className="source-content"><b>{source.title}</b><small>
-          {[source.document_date && formattedDate(source.document_date), source.page ? 'Seite ' + source.page : 'Abschnitt ' + source.position,
-            source.outdated ? 'Überholt' : source.expired ? 'Abgelaufen' : ''].filter(Boolean).join(' · ')}</small></span><FileText size={14} /></button>)}
+          {[source.document_date && formattedDate(source.document_date), sourceLocation(source),
+            source.outdated ? 'Überholt' : source.expired ? 'Abgelaufen' : ''].filter(Boolean).join(' · ')}</small></span><FileText size={14} /></SourceButton>)}
     </div></div>}
     {!typing && message.content && <Copy text={message.content} />}
   </article>
@@ -61,8 +61,60 @@ function MessageBody({ message, typing, onSource }: {
 type StreamEvent = { type: 'sources'; value: Source[] } | { type: 'token'; value: string } |
   { type: 'error'; value: { message: string; saved: boolean } } | { type: 'done' }
 
+const collapsedProjectsKey = 'kh-chat-collapsed-projects'
+
+function savedCollapsedProjects() {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(collapsedProjectsKey) ?? '[]')
+    return new Set<string>(Array.isArray(saved) ? saved.filter(item => typeof item === 'string') : [])
+  } catch {
+    return new Set<string>()
+  }
+}
+
+function ConversationActions({ disabled, canMove, onMove, onDelete }: {
+  disabled: boolean; canMove: boolean; onMove: () => void; onDelete: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const menu = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const dismiss = (event: PointerEvent) => {
+      if (!menu.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [open])
+  return <div ref={menu} className="chat-actions" onBlur={event => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false)
+  }} onKeyDown={event => {
+    if (event.key === 'Escape' && open) { setOpen(false); trigger.current?.focus() }
+  }}>
+    <button ref={trigger} type="button" className="icon-button" aria-label="Aktionen zur Unterhaltung"
+      title="Aktionen zur Unterhaltung" aria-expanded={open} disabled={disabled}
+      onClick={() => setOpen(previous => !previous)}><Ellipsis size={19} /></button>
+    {open && <div className="chat-actions-menu">
+      <button type="button" disabled={!canMove || disabled} onClick={() => { setOpen(false); onMove() }}>
+        <FolderInput size={16} />Verschieben
+      </button>
+      <button type="button" className="danger-text" disabled={disabled} onClick={() => { setOpen(false); onDelete() }}>
+        <Trash2 size={16} />Löschen
+      </button>
+    </div>}
+  </div>
+}
+
 export function Chat({ initialId }: { initialId: string | null }) {
   const [conversations, setConversations] = useState<Conversation[]>([])
+  const [folders, setFolders] = useState<ChatFolder[]>([])
+  const [draftFolder, setDraftFolder] = useState<string>()
+  const [collapsedProjects, setCollapsedProjects] = useState(savedCollapsedProjects)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const historyTrigger = useRef<HTMLButtonElement>(null)
+  const [folderEditor, setFolderEditor] = useState<'new' | ChatFolder>()
+  const [moving, setMoving] = useState(false)
+  const [dropSaving, setDropSaving] = useState(false)
   const [messages, setMessages] = useState<Message[]>([])
   const [config, setConfig] = useState<Configuration>()
   const [loading, setLoading] = useState(true)
@@ -71,7 +123,7 @@ export function Chat({ initialId }: { initialId: string | null }) {
   const [error, setError] = useState('')
   const [filters, setFilters] = useState(false)
   const [confirm, setConfirm] = useState(false)
-  const [preview, setPreview] = useState<{ id: string; page: string | null }>()
+  const [preview, setPreview] = useState<{ id: string; page: string | null; source?: Source }>()
   const sourceTrigger = useRef<HTMLButtonElement>(null)
   const [categories, setCategories] = useState<string[]>([])
   const [docs, setDocs] = useState<Doc[]>([])
@@ -85,6 +137,11 @@ export function Chat({ initialId }: { initialId: string | null }) {
   const scroll = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const [showScroll, setShowScroll] = useState(false)
+
+  useEffect(() => {
+    try { localStorage.setItem(collapsedProjectsKey, JSON.stringify([...collapsedProjects])) }
+    catch { /* The tree stays usable when browser storage is disabled. */ }
+  }, [collapsedProjects])
 
   useEffect(() => {
     const viewport = window.visualViewport
@@ -109,9 +166,10 @@ export function Chat({ initialId }: { initialId: string | null }) {
     const controller = new AbortController()
     Promise.all([api<Configuration>('/settings', 'GET', undefined, controller.signal),
       api<Conversation[]>('/conversations', 'GET', undefined, controller.signal),
+      api<ChatFolder[]>('/chat-folders', 'GET', undefined, controller.signal),
       api<{ categories: string[] }>('/document-facets', 'GET', undefined, controller.signal),
-    ]).then(([settings, existing, facets]) => {
-      setConfig(settings); setConversations(existing); setCategories(facets.categories)
+    ]).then(([settings, existing, chatFolders, facets]) => {
+      setConfig(settings); setConversations(existing); setFolders(chatFolders); setCategories(facets.categories)
     }, problem => { if (!controller.signal.aborted) setError(explain(problem)) })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => { controller.abort(); request.current?.abort() }
@@ -150,6 +208,10 @@ export function Chat({ initialId }: { initialId: string | null }) {
   const publicApi = config?.provider === 'openai_public'
   const ready = !!config?.address && !!config.model && (!publicApi || config.has_api_key)
   const streamId = 'stream'
+  const currentConversation = conversations.find(item => item.id === initialId)
+  const selectedFolder = folders.find(item => item.id === (initialId ? currentConversation?.folder_id : draftFolder))
+  const title = currentConversation?.title ?? (initialId ? 'Unterhaltung' : 'Neuer Chat')
+  const filterCount = Number(!!category) + Number(!!document)
   async function send(event: FormEvent) {
     event.preventDefault()
     const value = question.trim()
@@ -161,7 +223,9 @@ export function Chat({ initialId }: { initialId: string | null }) {
     let saved = false
     try {
       if (!id) {
-        const created = await api<Conversation>('/conversations', 'POST', { title: value.slice(0, 65) }, controller.signal)
+        const created = await api<Conversation>('/conversations', 'POST', {
+          title: value.slice(0, 65), folder_id: draftFolder ?? null,
+        }, controller.signal)
         id = created.id
         active.current = id
         setConversations(previous => [created, ...previous])
@@ -221,24 +285,66 @@ export function Chat({ initialId }: { initialId: string | null }) {
       if (!active.current) return
       await api('/conversations/' + active.current, 'DELETE')
       setConfirm(false)
+      setDraftFolder(undefined)
       navigate('chat')
       await refreshList()
     } catch (problem) { setConfirm(false); setError(explain(problem)) }
   }
+  function expandProject(key: string) {
+    setCollapsedProjects(previous => {
+      if (!previous.has(key)) return previous
+      const next = new Set(previous)
+      next.delete(key)
+      return next
+    })
+  }
+  function applyMove(moved: Conversation) {
+    setConversations(previous => previous.map(item => item.id === moved.id ? moved : item))
+    expandProject(moved.folder_id ?? unfiled)
+  }
+  async function dropConversation(id: string, folderId: string | null) {
+    if (busy || dropSaving) return
+    setDropSaving(true); setError('')
+    try {
+      applyMove(await api<Conversation>('/conversations/' + id + '/folder', 'PATCH', { folder_id: folderId }))
+    } catch (problem) { setError(explain(problem)) }
+    finally { setDropSaving(false) }
+  }
+  function closeHistory() {
+    setHistoryOpen(false)
+    window.requestAnimationFrame(() => historyTrigger.current?.focus({ preventScroll: true }))
+  }
+  const history = <ChatHistory folders={folders} conversations={conversations} currentId={initialId}
+    collapsed={collapsedProjects} disabled={loading || busy || dropSaving} onToggle={id => setCollapsedProjects(previous => {
+      const next = new Set(previous)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })}
+    onOpen={id => { closeHistory(); navigate('chat', { id }) }}
+    onNew={folderId => { setDraftFolder(folderId); closeHistory(); navigate('chat') }}
+    onCreateFolder={() => { setHistoryOpen(false); setFolderEditor('new') }}
+    onEditFolder={folder => { setHistoryOpen(false); setFolderEditor(folder) }}
+    onMove={dropConversation} />
+
   return <div className="card chat-layout" ref={layout}>
-    <aside className="chat-history">
-      <Button variant="secondary" disabled={busy} onClick={() => navigate('chat')}><Plus size={17} />Neue Unterhaltung</Button>
-      <div className="chat-list-label">Unterhaltungen</div>
-      <div className="chat-history-items">{conversations.map(item => <button key={item.id} title={item.title}
-        className={item.id === initialId ? 'active' : ''} disabled={busy} onClick={() => navigate('chat', { id: item.id })}>
-        <MessageSquare size={15} /><span>{item.title}</span></button>)}</div>
-      {!conversations.length && <p className="muted">Deine Unterhaltungen erscheinen hier.</p>}
-    </aside>
+    <aside className="chat-history" aria-label="Chatleiste">{history}</aside>
+    {historyOpen && <Modal open onClose={closeHistory} className="chat-history-dialog" title="Chats"
+      description="Unterhaltungen und Projekte">{history}</Modal>}
     <section className="chat-content">
-      <div className="chat-header"><div><h1>KI-Chat</h1><p>{config?.model || 'Antworten aus deiner Wissensdatenbank'}</p></div>
-        <div className="topbar-actions"><Button variant="secondary" disabled={busy} onClick={() => setFilters(!filters)} aria-expanded={filters}>
-          <ListFilter size={17} />Filter{category || document ? ' · ' + (Number(!!category) + Number(!!document)) : ''}</Button>
-          {initialId && <IconButton label="Unterhaltung löschen" disabled={busy} onClick={() => setConfirm(true)}><Trash2 size={17} /></IconButton>}</div></div>
+      <header className="chat-header">
+        <button type="button" className="icon-button chat-history-trigger" aria-label="Chats öffnen"
+          aria-haspopup="dialog" ref={historyTrigger} onClick={() => setHistoryOpen(true)}><PanelLeftOpen size={19} /></button>
+        <div className="chat-title"><h1 title={title}>{title}</h1>
+          {(selectedFolder || initialId) && <p>{selectedFolder?.name ?? 'Ohne Projekt'}</p>}</div>
+        <div className="chat-header-actions">
+          <Button className="chat-filter-button" variant="secondary" aria-label="Quellenfilter"
+            disabled={busy} onClick={() => setFilters(!filters)} aria-expanded={filters}>
+            <ListFilter size={17} /><span>Filter</span>{!!filterCount && <small>{filterCount}</small>}</Button>
+          {currentConversation && <ConversationActions key={currentConversation.id} disabled={busy || dropSaving}
+            canMove={!!folders.length} onMove={() => setMoving(true)} onDelete={() => setConfirm(true)} />}
+        </div>
+      </header>
       {filters && <div className="chat-filters">
         <label className="field"><span>Kategorie</span><select value={category} onChange={event => setCategory(event.target.value)}>
           <option value="">Alle Kategorien</option>{categories.map(item => <option key={item}>{item}</option>)}</select></label>
@@ -259,7 +365,7 @@ export function Chat({ initialId }: { initialId: string | null }) {
           <div className="message-list" aria-live="polite">{messages.map(message => <MessageBody key={message.id}
             message={message} typing={busy && message.id === streamId} onSource={(source, trigger) => {
               sourceTrigger.current = trigger
-              setPreview({ id: source.document_id, page: source.page ? String(source.page) : null })
+              setPreview({ id: source.document_id, page: source.page != null ? String(source.page) : null, source })
             }} />)}</div>}
       </div>
     </section>
@@ -280,11 +386,29 @@ export function Chat({ initialId }: { initialId: string | null }) {
           : <Button type="submit" aria-label="Frage senden" disabled={!ready || !question.trim()}><ArrowUp size={19} /></Button>}
       </form>
     </div>
-    {preview && <DocumentModal key={preview.id} id={preview.id} page={preview.page}
-      onOpenDocument={(id, page) => setPreview({ id, page })}
+    {preview && <DocumentModal key={preview.id + ':' + preview.page} id={preview.id} page={preview.page} source={preview.source}
+      onOpenDocument={(id, page) => setPreview({ id, page, source: id === preview.id ? preview.source : undefined })}
       onClose={() => {
         setPreview(undefined)
         window.requestAnimationFrame(() => sourceTrigger.current?.focus({ preventScroll: true }))
+      }} />}
+    {folderEditor && <FolderEditor folder={folderEditor === 'new' ? undefined : folderEditor} onClose={() => setFolderEditor(undefined)}
+      onSave={folder => {
+        setFolders(previous => [...previous.filter(item => item.id !== folder.id), folder].sort((a, b) => a.name.localeCompare(b.name)))
+        expandProject(folder.id)
+        setFolderEditor(undefined)
+      }}
+      onDelete={id => {
+        setFolders(previous => previous.filter(item => item.id !== id))
+        setConversations(previous => previous.map(item => item.folder_id === id ? { ...item, folder_id: null } : item))
+        if (draftFolder === id) setDraftFolder(undefined)
+        expandProject(unfiled)
+        setFolderEditor(undefined)
+      }} />}
+    {moving && currentConversation && <MoveConversation key={currentConversation.id} conversation={currentConversation} folders={folders}
+      onClose={() => setMoving(false)} onMove={moved => {
+        applyMove(moved)
+        setMoving(false)
       }} />}
     <Modal open={confirm} onClose={() => setConfirm(false)} title="Unterhaltung löschen?" description="Die Nachrichten und Quellenverweise werden endgültig gelöscht.">
       <div className="modal-footer"><Button variant="secondary" onClick={() => setConfirm(false)}>Abbrechen</Button>

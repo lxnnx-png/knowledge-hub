@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ArrowDownToLine, ArrowLeft, ArrowRight, ChevronRight, Database, FileText, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
-import { api, explain, formattedDate, navigate, number, statusLabel, type Detail, type Doc, type Metadata } from './api'
+import { ArrowDownToLine, ArrowLeft, ArrowRight, ChevronRight, Database, ExternalLink, FileText, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { api, explain, formattedDate, navigate, number, originalInBrowser, sourceLocation, statusLabel, type Detail, type Doc, type Metadata, type Source } from './api'
 import { Badge, Button, Empty, FileMark, Heading, Loading, MetadataFields, Modal, Notice, StatusBadge } from './ui'
 
 type Facets = { categories: string[]; extensions: string[] }
@@ -146,13 +146,13 @@ export function Library({ documentId, sourcePage }: { documentId: string | null;
       </div>
     </Modal>}
     {documentId && <DocumentModal key={documentId + ':' + sourcePage} id={documentId} page={sourcePage}
-      onClose={() => navigate('library')} onOpenDocument={id => navigate('library', { doc: id })}
+      onClose={() => navigate('library')} onOpenDocument={(id, page) => navigate('library', { doc: id, ...(page ? { page } : {}) })}
       onChange={() => setRevision(value => value + 1)} />}
   </div>
 }
 
-export function DocumentModal({ id, page, onClose, onOpenDocument, onChange }: {
-  id: string; page: string | null; onClose: () => void
+export function DocumentModal({ id, page, source, onClose, onOpenDocument, onChange }: {
+  id: string; page: string | null; source?: Source; onClose: () => void
   onOpenDocument: (id: string, page: string | null) => void; onChange?: () => void
 }) {
   const [doc, setDoc] = useState<Detail>()
@@ -160,6 +160,7 @@ export function DocumentModal({ id, page, onClose, onOpenDocument, onChange }: {
   const [tab, setTab] = useState<'text' | 'details'>('text')
   const [text, setText] = useState('')
   const [next, setNext] = useState<number | null>(null)
+  const [pages, setPages] = useState<number[]>([])
   const [loadingText, setLoadingText] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -167,13 +168,20 @@ export function DocumentModal({ id, page, onClose, onOpenDocument, onChange }: {
   const [revision, setRevision] = useState(0)
   const path = '/documents/' + id
   const filter = page && /^\d+$/.test(page) ? '&page=' + page : ''
+  const original = '/api' + path + '/original'
+  const pdfPage = doc?.extension === 'pdf' && filter ? page : null
+  const citation = source && (!filter || String(source.page) === page) ? source : undefined
   useEffect(() => {
     const ctrl = new AbortController()
     api<Detail>(path, 'GET', undefined, ctrl.signal).then(result => { setDoc(result); setDraft(result) },
       problem => { if (!ctrl.signal.aborted) setError(explain(problem)) })
+    return () => ctrl.abort()
+  }, [path, revision])
+  useEffect(() => {
+    const ctrl = new AbortController()
     setText(''); setNext(null); setLoadingText(true)
-    api<{ text: string; next: number | null }>(path + '/text?offset=0' + filter, 'GET', undefined, ctrl.signal)
-      .then(result => { setText(result.text); setNext(result.next) }, problem => {
+    api<{ text: string; next: number | null; pages: number[] }>(path + '/text?offset=0' + filter, 'GET', undefined, ctrl.signal)
+      .then(result => { setText(result.text); setNext(result.next); setPages(result.pages) }, problem => {
         if (!ctrl.signal.aborted) setError(explain(problem))
       }).finally(() => { if (!ctrl.signal.aborted) setLoadingText(false) })
     return () => ctrl.abort()
@@ -203,7 +211,9 @@ export function DocumentModal({ id, page, onClose, onOpenDocument, onChange }: {
     {error && <Notice>{error}</Notice>}{!doc && !error && <Loading />}
     {doc && <>
       <div className="detail-actions"><StatusBadge status={doc.status} />{doc.outdated && <Badge>Überholt</Badge>}
-        <a className="button button-secondary" href={'/api' + path + '/original'}><ArrowDownToLine size={16} />Original</a></div>
+        {doc.browser_original && <a className="button button-secondary" href={originalInBrowser(id, pdfPage)}
+          target="_blank" rel="noopener"><ExternalLink size={16} />{pdfPage ? 'Original auf Seite ' + page + ' öffnen' : 'Original im Browser öffnen'}</a>}
+        <a className="button button-secondary" href={original}><ArrowDownToLine size={16} />Original herunterladen</a></div>
       {doc.error && <Notice>{doc.error}</Notice>}
       <div className="tabs detail-tabs">
         <button className={tab === 'text' ? 'selected' : ''} onClick={() => setTab('text')}><FileText size={16} />Textvorschau</button>
@@ -211,7 +221,16 @@ export function DocumentModal({ id, page, onClose, onOpenDocument, onChange }: {
       </div>
       <div className="modal-body">
         {tab === 'text' && <>
-          {filter && <div className="source-page-label">Seite {page} <button className="text-link" onClick={() => onOpenDocument(id, null)}>Ganzes Dokument anzeigen</button></div>}
+          {citation?.text && <figure className="source-quote">
+            <figcaption>{citation.title} · {sourceLocation(citation)}</figcaption><blockquote>{citation.text}</blockquote>
+          </figure>}
+          {!!pages.length && <label className="source-page-label"><span>Text auf Seite</span>
+            <select value={filter ? page ?? '' : ''} onChange={event => onOpenDocument(id, event.target.value || null)}>
+              <option value="">Ganzes Dokument</option>
+              {filter && !pages.includes(Number(page)) && <option value={page ?? ''}>{page}</option>}
+              {pages.map(number => <option key={number} value={number}>{number}</option>)}
+            </select></label>}
+          {!doc.browser_original && <p className="muted">Dieses Dateiformat kannst du hier als extrahierten Text lesen.</p>}
           {text ? <pre className="extracted-text">{text}</pre> : loadingText ? <Loading /> : <p className="muted">Für diese Vorschau ist noch kein Text verfügbar.</p>}
           {next != null && <Button variant="secondary" busy={loadingText} onClick={more}>Mehr Text laden</Button>}
         </>}

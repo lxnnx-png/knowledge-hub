@@ -73,11 +73,11 @@ export function Loading({ label = 'Wird geladen …' }: { label?: string }) {
   return <div className="loading" role="status"><LoaderCircle className="spinner" size={19} />{label}</div>
 }
 
-export function Modal({ open, onClose, title, description, children }: PropsWithChildren<{
-  open: boolean; onClose: () => void; title: string; description: string
+export function Modal({ open, onClose, title, description, children, className }: PropsWithChildren<{
+  open: boolean; onClose: () => void; title: string; description: string; className?: string
 }>) {
   return <Dialog.Root open={open} onOpenChange={value => { if (!value) onClose() }}>
-    <Dialog.Portal><Dialog.Overlay className="modal-overlay" /><Dialog.Content className="modal">
+    <Dialog.Portal><Dialog.Overlay className="modal-overlay" /><Dialog.Content className={clsx('modal', className)}>
       <div className="modal-top"><div><Dialog.Title>{title}</Dialog.Title>
         <Dialog.Description>{description}</Dialog.Description></div>
         <Dialog.Close asChild><IconButton label="Schließen"><X size={20} /></IconButton></Dialog.Close></div>

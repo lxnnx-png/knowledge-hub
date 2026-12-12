@@ -10,6 +10,7 @@ export type Doc = Metadata & {
   progress: number; error: string | null; chunks: number; replaces_id: string | null
 }
 export type Detail = Doc & {
+  browser_original: boolean
   email: Partial<{ subject: string; sender: string; to: string; cc: string; date: string; attachments: string[]; attachment_notes: string[] }>
   attachments: { id: string; title: string; status: Status }[]
 }
@@ -17,9 +18,20 @@ export type Source = {
   number: number; document_id: string; title: string; extension: string; page: number | null
   position: number; document_date: string | null; valid_from: string | null; valid_to: string | null
   outdated: boolean; expired: boolean; version: number
+  text?: string | null
 }
 export type Message = { id: number | string; role: 'user' | 'assistant'; content: string; sources: Source[] }
-export type Conversation = { id: string; title: string; updated_at: string }
+export type Conversation = { id: string; title: string; updated_at: string; folder_id: string | null }
+export type ChatFolder = { id: string; name: string }
+
+export function sourceLocation(source: Source) {
+  return source.page != null ? 'Seite ' + source.page : 'Abschnitt ' + source.position
+}
+
+export function originalInBrowser(id: string, page?: number | string | null) {
+  const fragment = page != null && /^\d+$/.test(String(page)) && Number(page) > 0 ? '#page=' + page : ''
+  return '/api/documents/' + encodeURIComponent(id) + '/original?inline=true' + fragment
+}
 export type Configuration = {
   release: { version: string; updated_at: string }
   search_mode: 'legacy' | 'fulltext' | 'vector' | 'hybrid'

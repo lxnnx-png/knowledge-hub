@@ -67,6 +67,8 @@ Unter **Einstellungen → Chatmodell** einen OpenAI-kompatiblen Modellserver ode
 
 Bei externen Anbietern werden die Chatfrage und relevante Dokumentauszüge an deren API gesendet.
 
+Chats lassen sich in Projekten organisieren und per Drag-and-drop verschieben. Die hybride Suche mit Rangfusion ist standardmäßig aktiviert; andere Suchmodi können in den Einstellungen gewählt werden.
+
 ## Netzwerkzugriff
 
 ### Im lokalen Netzwerk (LAN)
