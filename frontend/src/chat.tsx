@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowDown, ArrowUp, Check, Copy as CopyIcon, Ellipsis, FileText, FolderInput, ListFilter, LoaderCircle, PanelLeftOpen, Sparkles, Square, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Copy as CopyIcon, Ellipsis, FileText, FolderInput, ListFilter, LoaderCircle, PanelLeftOpen, Pencil, Sparkles, Square, Trash2, Zap, BookOpen } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
+import rehypeKatex from 'rehype-katex'
+import 'katex/dist/katex.min.css'
 import { api, copyText, explain, formattedDate, navigate, responseError, sourceLocation, type ChatFolder, type Configuration,
   type Conversation, type Doc, type Message, type Source } from './api'
 import { DocumentModal } from './library'
-import { FolderEditor, MoveConversation } from './chat-folders'
+import { FolderEditor, MoveConversation, RenameConversation } from './chat-folders'
 import { ChatHistory, unfiled } from './chat-history'
+import { normalizeChatMath, remarkChatSources } from './chat-math'
 import { SourceButton } from './source-button'
 import { Button, Empty, IconButton, Loading, Modal, Notice } from './ui'
 
@@ -24,18 +28,16 @@ function Copy({ text, title = 'Antwort kopieren' }: { text: string; title?: stri
     }}>{copied ? <Check size={16} /> : <CopyIcon size={16} />}</IconButton>
 }
 
-function MessageBody({ message, typing, onSource }: {
-  message: Message; typing: boolean; onSource: (source: Source, trigger: HTMLButtonElement) => void
+function MessageBody({ message, typing, status, onSource }: {
+  message: Message; status: string; typing: boolean; onSource: (source: Source, trigger: HTMLButtonElement) => void
 }) {
   if (message.role === 'user') return <article className="user-message"><p>{message.content}</p></article>
-  const markdown = message.content.replace(/\[([1-9][0-9]*)\](?!\()/g, (original, number: string) => {
-    const source = message.sources.find(item => item.number === Number(number))
-    return source ? `[${number}](#quelle-${source.number})` : original
-  })
   return <article className="assistant-message">
     <div className="assistant-name"><div className="assistant-avatar"><Sparkles size={16} /></div><strong>Knowledge Hub</strong>
       {typing && <LoaderCircle size={15} className="spinner" />}</div>
-    {message.content ? <div className="markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{
+    {message.content ? <div className="markdown"><Markdown
+      remarkPlugins={[remarkGfm, remarkMath, [remarkChatSources, message.sources.map(source => source.number)]]}
+      rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 100, maxSize: 20 }]]} skipHtml components={{
       img: ({ alt }) => <span>{alt}</span>,
       a: ({ href, children }) => {
         const source = message.sources.find(item => href === '#quelle-' + item.number)
@@ -47,7 +49,7 @@ function MessageBody({ message, typing, onSource }: {
         const raw = code?.type === 'element' ? code.children.map(child => child.type === 'text' ? child.value : '').join('') : ''
         return <div className="code-block"><div><span>Code</span><Copy text={raw} title="Code kopieren" /></div><pre>{children}</pre></div>
       },
-    }}>{markdown}</Markdown></div> : <p className="answer-loading">Suche nach passenden Quellen …</p>}
+    }}>{normalizeChatMath(message.content)}</Markdown></div> : <p className="answer-loading" role="status">{status}</p>}
     {!!message.sources.length && <div className="sources"><strong>Quellen</strong><div>
       {message.sources.map(source => <SourceButton className="source-card" key={source.number} source={source} onOpen={onSource}>
         <span className="source-number">{source.number}</span><span className="source-content"><b>{source.title}</b><small>
@@ -58,7 +60,7 @@ function MessageBody({ message, typing, onSource }: {
   </article>
 }
 
-type StreamEvent = { type: 'sources'; value: Source[] } | { type: 'token'; value: string } |
+type StreamEvent = { type: 'status'; value: string } | { type: 'sources'; value: Source[] } | { type: 'token'; value: string } |
   { type: 'error'; value: { message: string; saved: boolean } } | { type: 'done' }
 
 const collapsedProjectsKey = 'kh-chat-collapsed-projects'
@@ -72,8 +74,8 @@ function savedCollapsedProjects() {
   }
 }
 
-function ConversationActions({ disabled, canMove, onMove, onDelete }: {
-  disabled: boolean; canMove: boolean; onMove: () => void; onDelete: () => void
+function ConversationActions({ disabled, canMove, onMove, onRename, onDelete }: {
+  disabled: boolean; canMove: boolean; onMove: () => void; onRename: () => void; onDelete: () => void
 }) {
   const [open, setOpen] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
@@ -95,6 +97,9 @@ function ConversationActions({ disabled, canMove, onMove, onDelete }: {
       title="Aktionen zur Unterhaltung" aria-expanded={open} disabled={disabled}
       onClick={() => setOpen(previous => !previous)}><Ellipsis size={19} /></button>
     {open && <div className="chat-actions-menu">
+      <button type="button" disabled={disabled} onClick={() => { setOpen(false); onRename() }}>
+        <Pencil size={16} />Umbenennen
+      </button>
       <button type="button" disabled={!canMove || disabled} onClick={() => { setOpen(false); onMove() }}>
         <FolderInput size={16} />Verschieben
       </button>
@@ -114,15 +119,22 @@ export function Chat({ initialId }: { initialId: string | null }) {
   const historyTrigger = useRef<HTMLButtonElement>(null)
   const [folderEditor, setFolderEditor] = useState<'new' | ChatFolder>()
   const [moving, setMoving] = useState(false)
+  const [renaming, setRenaming] = useState<Conversation>()
   const [dropSaving, setDropSaving] = useState(false)
   const [messages, setMessages] = useState<Message[]>([])
   const [config, setConfig] = useState<Configuration>()
   const [loading, setLoading] = useState(true)
+  const [threadLoading, setThreadLoading] = useState(false)
   const [question, setQuestion] = useState('')
+  const [depth, setDepth] = useState<'fast' | 'deep'>('fast')
+  const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [filters, setFilters] = useState(false)
-  const [confirm, setConfirm] = useState(false)
+  const [selection, setSelection] = useState<Set<string>>()
+  const [deletion, setDeletion] = useState<{ ids: string[]; fromHistory: boolean }>()
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [preview, setPreview] = useState<{ id: string; page: string | null; source?: Source }>()
   const sourceTrigger = useRef<HTMLButtonElement>(null)
   const [categories, setCategories] = useState<string[]>([])
@@ -187,13 +199,19 @@ export function Chat({ initialId }: { initialId: string | null }) {
   }, [filters, docSearch])
   useEffect(() => {
     if (initialId === active.current) return
+    request.current?.abort()
+    request.current = null
+    setBusy(false)
     setError(''); setQuestion(''); setPreview(undefined); follow.current = true
     active.current = initialId
     const controller = new AbortController()
     setMessages([])
+    setThreadLoading(!!initialId)
     if (initialId) {
       api<Message[]>('/conversations/' + initialId, 'GET', undefined, controller.signal)
-        .then(setMessages, problem => { if (!controller.signal.aborted) setError(explain(problem)) })
+        .then(found => { if (!controller.signal.aborted) setMessages(found) },
+          problem => { if (!controller.signal.aborted) setError(explain(problem)) })
+        .finally(() => { if (!controller.signal.aborted) setThreadLoading(false) })
     }
     return () => controller.abort()
   }, [initialId])
@@ -215,7 +233,8 @@ export function Chat({ initialId }: { initialId: string | null }) {
   async function send(event: FormEvent) {
     event.preventDefault()
     const value = question.trim()
-    if (!value || busy || !ready) return
+    if (!value || request.current || busy || threadLoading || deleting || !ready) return
+    setStatus(depth === 'deep' ? 'Starte Tiefensuche …' : 'Starte Schnellsuche …')
     setBusy(true); setError(''); follow.current = true
     const controller = new AbortController()
     request.current = controller
@@ -236,7 +255,7 @@ export function Chat({ initialId }: { initialId: string | null }) {
       setQuestion('')
       const response = await fetch('/api/conversations/' + id + '/answer', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-KH-Request': '1' },
-        body: JSON.stringify({ question: value, documents: document ? [document] : [], categories: category ? [category] : [] }),
+        body: JSON.stringify({ question: value, search_depth: depth, documents: document ? [document] : [], categories: category ? [category] : [] }),
         signal: controller.signal,
       })
       if (response.status === 401) window.dispatchEvent(new Event('kh-logout'))
@@ -256,6 +275,7 @@ export function Chat({ initialId }: { initialId: string | null }) {
         for (const line of lines.filter(Boolean)) {
           const item = JSON.parse(line) as StreamEvent
           if (item.type === 'error') { saved = item.value.saved; throw new Error(item.value.message) }
+          if (item.type === 'status') setStatus(item.value)
           if (item.type === 'done') complete = true
           if (item.type === 'sources' || item.type === 'token') {
             setMessages(previous => previous.map(message => message.id !== streamId ? message : item.type === 'sources'
@@ -265,9 +285,11 @@ export function Chat({ initialId }: { initialId: string | null }) {
       }
       if (!complete) throw new Error('Der Antwortstream wurde unterbrochen.')
     } catch (problem) {
+      if (request.current !== controller) return
       if (!controller.signal.aborted) setError(explain(problem))
       setMessages(previous => {
         const withoutEmpty = previous.filter(message => message.id !== streamId || !!message.content)
+          .map(message => message.id === streamId ? { ...message, content: message.content + '\n\n[Antwort abgebrochen – unvollständig]' } : message)
         return !saved && withoutEmpty.at(-1)?.id.toString().startsWith('user-') ? withoutEmpty.slice(0, -1) : withoutEmpty
       })
       if (!saved) setQuestion(value)
@@ -280,15 +302,32 @@ export function Chat({ initialId }: { initialId: string | null }) {
       }
     }
   }
-  async function deleteConversation() {
+  function confirmDeletion(ids: string[]) {
+    setDeleteError('')
+    setDeletion({ ids, fromHistory: historyOpen })
+    if (historyOpen) setHistoryOpen(false)
+  }
+  function cancelDeletion() {
+    if (deleting) return
+    if (deletion?.fromHistory) setHistoryOpen(true)
+    setDeletion(undefined)
+  }
+  async function deleteConversations() {
+    if (!deletion || deleting) return
+    setDeleting(true); setDeleteError('')
     try {
-      if (!active.current) return
-      await api('/conversations/' + active.current, 'DELETE')
-      setConfirm(false)
-      setDraftFolder(undefined)
-      navigate('chat')
-      await refreshList()
-    } catch (problem) { setConfirm(false); setError(explain(problem)) }
+      const { ids } = await api<{ ids: string[] }>('/conversations/bulk-delete', 'POST', { ids: deletion.ids })
+      const removed = new Set(ids)
+      setConversations(previous => previous.filter(chat => !removed.has(chat.id)))
+      setSelection(undefined)
+      setDeletion(undefined)
+      if (active.current && removed.has(active.current)) {
+        setDraftFolder(undefined)
+        navigate('chat')
+      }
+      if (deletion.fromHistory) setHistoryOpen(true)
+    } catch (problem) { setDeleteError(explain(problem)) }
+    finally { setDeleting(false) }
   }
   function expandProject(key: string) {
     setCollapsedProjects(previous => {
@@ -315,7 +354,7 @@ export function Chat({ initialId }: { initialId: string | null }) {
     window.requestAnimationFrame(() => historyTrigger.current?.focus({ preventScroll: true }))
   }
   const history = <ChatHistory folders={folders} conversations={conversations} currentId={initialId}
-    collapsed={collapsedProjects} disabled={loading || busy || dropSaving} onToggle={id => setCollapsedProjects(previous => {
+    collapsed={collapsedProjects} disabled={loading || busy || dropSaving || deleting} onToggle={id => setCollapsedProjects(previous => {
       const next = new Set(previous)
       if (next.has(id)) next.delete(id)
       else next.add(id)
@@ -325,7 +364,9 @@ export function Chat({ initialId }: { initialId: string | null }) {
     onNew={folderId => { setDraftFolder(folderId); closeHistory(); navigate('chat') }}
     onCreateFolder={() => { setHistoryOpen(false); setFolderEditor('new') }}
     onEditFolder={folder => { setHistoryOpen(false); setFolderEditor(folder) }}
-    onMove={dropConversation} />
+    onMove={dropConversation} selection={selection} onSelect={ids => setSelection(new Set(ids))}
+    onToggleSelection={() => setSelection(previous => previous ? undefined : new Set())}
+    onDeleteSelection={() => { if (selection?.size) confirmDeletion([...selection]) }} />
 
   return <div className="card chat-layout" ref={layout}>
     <aside className="chat-history" aria-label="Chatleiste">{history}</aside>
@@ -341,8 +382,9 @@ export function Chat({ initialId }: { initialId: string | null }) {
           <Button className="chat-filter-button" variant="secondary" aria-label="Quellenfilter"
             disabled={busy} onClick={() => setFilters(!filters)} aria-expanded={filters}>
             <ListFilter size={17} /><span>Filter</span>{!!filterCount && <small>{filterCount}</small>}</Button>
-          {currentConversation && <ConversationActions key={currentConversation.id} disabled={busy || dropSaving}
-            canMove={!!folders.length} onMove={() => setMoving(true)} onDelete={() => setConfirm(true)} />}
+          {currentConversation && <ConversationActions key={currentConversation.id} disabled={busy || dropSaving || deleting}
+            canMove={!!folders.length} onMove={() => setMoving(true)} onRename={() => setRenaming(currentConversation)}
+            onDelete={() => confirmDeletion([currentConversation.id])} />}
         </div>
       </header>
       {filters && <div className="chat-filters">
@@ -360,10 +402,10 @@ export function Chat({ initialId }: { initialId: string | null }) {
         follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 110
         setShowScroll(!follow.current)
       }}>
-        {loading ? <Loading /> : !messages.length ? <Empty icon={Sparkles} title="Was möchtest du wissen?"
+        {loading || threadLoading ? <Loading /> : !messages.length ? <Empty icon={Sparkles} title="Was möchtest du wissen?"
           description="Stelle eine Frage zu deinen importierten Dokumenten und E-Mails." /> :
           <div className="message-list" aria-live="polite">{messages.map(message => <MessageBody key={message.id}
-            message={message} typing={busy && message.id === streamId} onSource={(source, trigger) => {
+            message={message} status={status} typing={busy && message.id === streamId} onSource={(source, trigger) => {
               sourceTrigger.current = trigger
               setPreview({ id: source.document_id, page: source.page != null ? String(source.page) : null, source })
             }} />)}</div>}
@@ -377,13 +419,19 @@ export function Chat({ initialId }: { initialId: string | null }) {
         {ready && config?.dgx_status === 'unreachable' && <Notice tone="info">Die letzte Verbindung zum Chatdienst ist fehlgeschlagen. <a href="#/settings">Einstellungen öffnen</a></Notice>}
         {error && <Notice>{error} <a href="#/settings">Einstellungen öffnen</a></Notice>}
       </div>
+      <div className="search-depth" role="group" aria-label="Suchmodus für die nächste Frage">
+        <button type="button" aria-pressed={depth === 'fast'} onClick={() => setDepth('fast')}
+          title="Direkte Antwort aus passenden Textstellen"><Zap size={14} />Schnellsuche</button>
+        <button type="button" aria-pressed={depth === 'deep'} onClick={() => setDepth('deep')}
+          title="Mehr Quellen, Nachsuche und Antwortprüfung"><BookOpen size={14} />Tiefensuche</button>
+      </div>
       <form className="composer" onSubmit={send}>
         <textarea aria-label="Frage eingeben" value={question} onChange={event => setQuestion(event.target.value)}
           placeholder={ready ? 'Frage zu deinem Wissen stellen …' : 'Sprachmodell in den Einstellungen verbinden …'}
-          maxLength={8000} disabled={!ready || busy} rows={2}
+          maxLength={8000} disabled={!ready || busy || threadLoading || deleting} rows={2}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} />
         {busy ? <Button type="button" aria-label="Antwort stoppen" onClick={() => request.current?.abort()}><Square size={17} /></Button>
-          : <Button type="submit" aria-label="Frage senden" disabled={!ready || !question.trim()}><ArrowUp size={19} /></Button>}
+          : <Button type="submit" aria-label="Frage senden" disabled={!ready || !question.trim() || threadLoading || deleting}><ArrowUp size={19} /></Button>}
       </form>
     </div>
     {preview && <DocumentModal key={preview.id + ':' + preview.page} id={preview.id} page={preview.page} source={preview.source}
@@ -410,9 +458,16 @@ export function Chat({ initialId }: { initialId: string | null }) {
         applyMove(moved)
         setMoving(false)
       }} />}
-    <Modal open={confirm} onClose={() => setConfirm(false)} title="Unterhaltung löschen?" description="Die Nachrichten und Quellenverweise werden endgültig gelöscht.">
-      <div className="modal-footer"><Button variant="secondary" onClick={() => setConfirm(false)}>Abbrechen</Button>
-        <Button variant="danger" onClick={deleteConversation}>Löschen</Button></div>
-    </Modal>
+    {renaming && <RenameConversation conversation={renaming} onClose={() => setRenaming(undefined)} onSave={renamed => {
+      setConversations(previous => previous.map(chat => chat.id === renamed.id ? renamed : chat))
+      setRenaming(undefined)
+    }} />}
+    {deletion && <Modal open onClose={cancelDeletion}
+      title={deletion.ids.length === 1 ? 'Unterhaltung löschen?' : `${deletion.ids.length} Unterhaltungen löschen?`}
+      description="Die Nachrichten und Quellenverweise werden endgültig gelöscht.">
+      {deleteError && <Notice>{deleteError}</Notice>}
+      <div className="modal-footer"><Button variant="secondary" disabled={deleting} onClick={cancelDeletion}>Abbrechen</Button>
+        <Button variant="danger" busy={deleting} onClick={deleteConversations}>Löschen</Button></div>
+    </Modal>}
   </div>
 }

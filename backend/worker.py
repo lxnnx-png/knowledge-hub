@@ -56,6 +56,8 @@ def process(conn, job):
         progress(50 + 47 * min(start + len(batch), len(chunks)) // len(chunks))
 
     email = job["email"] | detected.get("email", {})
+    if detected.get("extraction_telemetry"):
+        email["extraction_telemetry"] = detected["extraction_telemetry"]
     notes = []
     depth = conn.execute("""
         WITH RECURSIVE ancestors AS (
@@ -64,6 +66,8 @@ def process(conn, job):
         ) SELECT count(*) AS depth FROM ancestors
         """, (doc_id,)).fetchone()["depth"]
     with conn.transaction():
+        from pdf_evidence import write_pages
+        write_pages(conn, job, detected.get("pdf_evidence", {}))
         conn.execute("DELETE FROM chunks WHERE document_id=%s", (doc_id,))
         with conn.cursor() as cursor:
             cursor.executemany("INSERT INTO chunks(id,document_id,position,page,body) VALUES (%s,%s,%s,%s,%s)", rows)

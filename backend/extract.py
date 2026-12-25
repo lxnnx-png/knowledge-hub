@@ -395,6 +395,23 @@ def pdf_sections(raw, settings, progress):
                     body = legacy_pdf_page(pdf[number - 1], settings)
                     if body and use_layout:
                         log.info("PDF-Seite %s mit PyMuPDF/Tesseract gelesen.", number)
+                from visual_extract import enrich_page
+                from pdf_evidence import read_page
+                page = pdf[number - 1]
+                paths = page.get_drawings()
+                evidence = read_page(page, body, paths)
+                if evidence:
+                    metadata.setdefault("pdf_evidence", {})[number] = evidence
+                    # Give image-only pages a real page anchor for scoped retrieval.
+                    if not body.strip():
+                        body = "\n".join(evidence.values())
+                visual, telemetry = enrich_page(page, body, paths)
+                telemetry["geometry"] = list(evidence)
+                metadata.setdefault('extraction_telemetry', []).append(telemetry)
+                if visual:
+                    body += '\n\n' + visual
+                    from pdf_layout import PdfBlock
+                    structured[number] = list(items) + [PdfBlock('text', visual)] if items else [PdfBlock('text', body)]
                 characters += len(body)
                 if characters > MAX_CHARS:
                     raise ValueError("Das Dokument enthält mehr als vier Millionen Zeichen.")

@@ -23,6 +23,15 @@ x-app: &app
     MKL_NUM_THREADS: "2"
     KH_PDF_PARSER: ${KH_PDF_PARSER:-docling}
     KH_DOCLING_MODELS: /opt/docling-models
+    KH_RETRIEVAL_DEBUG: ${KH_RETRIEVAL_DEBUG:-0}
+    KH_VERIFY_ANSWER: ${KH_VERIFY_ANSWER:-1}
+    KH_MULTI_QUERY: ${KH_MULTI_QUERY:-0}
+    KH_GAP_SEARCH: ${KH_GAP_SEARCH:-1}
+    KH_VECTOR_FALLBACK: ${KH_VECTOR_FALLBACK:-1}
+    KH_RERANKER_PATH: ${KH_RERANKER_PATH:-/data/models/mmarco-minilm}
+    KH_VISION_ADDRESS: ${KH_VISION_ADDRESS:-}
+    KH_VISION_MODEL: ${KH_VISION_MODEL:-}
+    KH_FAST_THINKING: ${KH_FAST_THINKING:-0}
   volumes:
     - files:/data/files
     - models:/data/models

@@ -2,6 +2,36 @@ import { useState, type FormEvent } from 'react'
 import { api, explain, type ChatFolder, type Conversation } from './api'
 import { Button, Field, Modal, Notice } from './ui'
 
+export function RenameConversation({ conversation, onClose, onSave }: {
+  conversation: Conversation; onClose: () => void; onSave: (conversation: Conversation) => void
+}) {
+  const [title, setTitle] = useState(conversation.title)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (busy || !title.trim()) return
+    setBusy(true); setError('')
+    try {
+      onSave(await api<Conversation>('/conversations/' + conversation.id, 'PATCH', { title: title.trim() }))
+    } catch (problem) { setError(explain(problem)) }
+    finally { setBusy(false) }
+  }
+
+  return <Modal open onClose={() => { if (!busy) onClose() }} title="Unterhaltung umbenennen" description="Der Titel erscheint in der Chatliste.">
+    <form className="folder-form" onSubmit={submit}>
+      {error && <Notice>{error}</Notice>}
+      <Field label="Chat-Titel"><input required maxLength={140} value={title} autoFocus
+        onChange={event => setTitle(event.target.value)} /></Field>
+      <div className="modal-footer">
+        <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Abbrechen</Button>
+        <Button type="submit" busy={busy} disabled={!title.trim() || title.trim() === conversation.title}>Speichern</Button>
+      </div>
+    </form>
+  </Modal>
+}
+
 export function FolderEditor({ folder, onClose, onSave, onDelete }: {
   folder?: ChatFolder; onClose: () => void; onSave: (folder: ChatFolder) => void; onDelete: (id: string) => void
 }) {

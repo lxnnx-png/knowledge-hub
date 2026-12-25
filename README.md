@@ -67,7 +67,23 @@ Unter **Einstellungen → Chatmodell** einen OpenAI-kompatiblen Modellserver ode
 
 Bei externen Anbietern werden die Chatfrage und relevante Dokumentauszüge an deren API gesendet.
 
-Chats lassen sich in Projekten organisieren und per Drag-and-drop verschieben. Die hybride Suche mit Rangfusion ist standardmäßig aktiviert; andere Suchmodi können in den Einstellungen gewählt werden.
+## Chat und Suche
+
+- Folgefragen beziehen die letzten 16 Nachrichten und passende frühere Belege ein. Die aktuellen Quellenfilter gelten auch für diese Belege.
+- **Schnellsuche** liefert eine direkte Antwort. **Tiefensuche** prüft Beleglücken, sucht bei Bedarf nach und überprüft den Antwortentwurf.
+- Die hybride Suche kombiniert PostgreSQL-Volltexttreffer mit Qdrant-Vektortreffern. Indexierte PDF-Belege ergänzen die Treffer um erkannte Formeln, Vektordiagramme und Seitenlayout.
+- Formeln werden im Chat als LaTeX gesetzt. Über **⋯ → Umbenennen** lässt sich der Titel ändern. Über **Chats auswählen** lassen sich mehrere Unterhaltungen auch über Projektgrenzen hinweg auswählen und löschen.
+
+![Chat auf dem Desktop](docs/screenshots/Chat-Desktop.png)
+
+[Mobile Chatansicht](docs/screenshots/Chat-Mobil.png) · [Formel und Folgefrage](docs/screenshots/Chat-Formel.png) · [Mehrfachauswahl](docs/screenshots/Chat-Mehrfachauswahl.png)
+
+## Architektur und nächste Schritte
+
+- [Aktueller Suchmechanismus](docs/Knowledge-Hub-Suchmechanismus.excalidraw)
+- [PDF-Import und Indexierung mit Messplan](docs/Knowledge-Hub-PDF-Import-und-Indexierung.excalidraw)
+
+**Geplant: Dokumentimporte beschleunigen.** Zuerst werden Wartezeit, PDF-Analyse und OCR, Embeddings sowie Schreibvorgänge getrennt gemessen. Der größte Zeitanteil wird anschließend optimiert. Vergleichstests prüfen die Qualität von Tabellen, Formeln, Diagrammen und Quellenverweisen.
 
 ## Netzwerkzugriff
 

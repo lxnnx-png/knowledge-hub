@@ -1,7 +1,7 @@
 import '@fontsource-variable/inter'
 import '@fontsource-variable/manrope'
 import './styles.css'
-import { useEffect, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowDownToLine, ArrowRight, BookOpen, Database, LayoutDashboard, LockKeyhole, LogOut, Menu, MessageSquare, Palette, PanelLeftClose, PanelLeftOpen, Plus, Settings, ShieldCheck } from 'lucide-react'
 import { api, explain, navigate, type Page } from './api'
@@ -9,8 +9,9 @@ import { Brand, Button, Field, IconButton, Loading, Notice } from './ui'
 import { Overview } from './overview'
 import { ImportPage } from './import-page'
 import { Library } from './library'
-import { Chat } from './chat'
 import { SettingsPage } from './settings'
+
+const Chat = lazy(() => import('./chat').then(module => ({ default: module.Chat })))
 
 const navigation = [
   { id: 'dashboard', title: 'Dashboard', icon: LayoutDashboard },
@@ -146,7 +147,7 @@ function App() {
         {route.page === 'dashboard' && <Overview />}
         {route.page === 'import' && <ImportPage key={route.params.toString()} replaces={route.params.get('replaces')} />}
         {route.page === 'library' && <Library documentId={route.params.get('doc')} sourcePage={route.params.get('page')} />}
-        {route.page === 'chat' && <Chat initialId={route.params.get('id')} />}
+        {route.page === 'chat' && <Suspense fallback={<Loading />}><Chat initialId={route.params.get('id')} /></Suspense>}
         {route.page === 'settings' && <SettingsPage />}
       </main>
     </div>
