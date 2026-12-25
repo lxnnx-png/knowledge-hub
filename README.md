@@ -74,8 +74,7 @@ Bei externen Anbietern werden die Chatfrage und relevante Dokumentauszüge an de
 - Die hybride Suche kombiniert PostgreSQL-Volltexttreffer mit Qdrant-Vektortreffern. Indexierte PDF-Belege ergänzen die Treffer um erkannte Formeln, Vektordiagramme und Seitenlayout.
 - Formeln werden im Chat als LaTeX gesetzt. Über **⋯ → Umbenennen** lässt sich der Titel ändern. Über **Chats auswählen** lassen sich mehrere Unterhaltungen auch über Projektgrenzen hinweg auswählen und löschen.
 
-![Chat auf dem Desktop](<img width="1915" height="934" alt="image" src="https://github.com/user-attachments/assets/3e414c5f-2401-4165-b5af-67b2e1308ffc" />
-)
+<img width="1915" height="934" alt="image" src="https://github.com/user-attachments/assets/3e414c5f-2401-4165-b5af-67b2e1308ffc" />
 
 [Mobile Chatansicht](docs/screenshots/Chat-Mobil.png) · [Formel und Folgefrage](docs/screenshots/Chat-Formel.png) · [Mehrfachauswahl](docs/screenshots/Chat-Mehrfachauswahl.png)
 
