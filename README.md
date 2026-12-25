@@ -169,7 +169,7 @@ Keine Router-Portfreigabe und kein Tailscale Funnel erforderlich. Knowledge Hub 
 ## Aufbau
 
 
-<img width="1172" height="960" alt="aufbau_knowledge-hub" src="https://github.com/user-attachments/assets/cb285706-9c2f-4748-88f5-363c7bcc027d" />
+<img width="1270" height="1093" alt="11Unbenannt-2026-08-30-1504 excalidraw" src="https://github.com/user-attachments/assets/359a37e5-7f2d-42f8-9476-ede7a6ee0a72" />
 
 
 | Komponente | Aufgabe |
